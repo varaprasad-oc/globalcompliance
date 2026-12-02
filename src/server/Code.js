@@ -2,6 +2,7 @@
 
 function doGet(e) {
   if (e && e.parameter && e.parameter.a) return acceptPage_(e.parameter.a);  // client acceptance page (public deployment)
+  if (e && e.parameter && e.parameter.access) return accessDecisionPage_(e.parameter.access, e.parameter.d);  // one-click access approval (Superadmin only)
   var t = uiTemplate_();
   return t.evaluate()
     .setTitle(CONFIG.APP_NAME)

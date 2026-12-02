@@ -68,3 +68,17 @@ test('Manifest declares an OAuth scope for every Apps Script service the code us
   const missing = need.filter(([re, scope]) => re.test(code) && scopes.indexOf(scope) === -1).map(([, s]) => s);
   eq(missing, [], 'scopes missing from appsscript.json');
 });
+
+test('Every api* function checks the signed-in user, except a reviewed list', () => {
+  const fs = require('fs'), path = require('path');
+  const dir = path.join(__dirname, '..', 'src', 'server');
+  // Public by design: client acceptance (token + one-time code) and access requests (signed-in @optculture.com, validated, rate-limited).
+  const open = ['apiAcceptInfo', 'apiAcceptSendCode', 'apiAcceptVerify', 'apiAcceptOnline', 'apiAcceptUpload', 'apiAccessRequestForm', 'apiRequestAccess', 'apiBootstrap'];
+  const bad = [];
+  fs.readdirSync(dir).filter((f) => f.endsWith('.js')).forEach((f) => {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    const re = /^function (api\w+)\s*\([^)]*\)\s*\{([\s\S]*?)^\}/gm; let m;
+    while ((m = re.exec(src))) if (open.indexOf(m[1]) === -1 && !/requireUser_|requireOperator_|getCurrentUser\(\)|= api\w+\(/.test(m[2].split('\n').slice(0, 4).join('\n'))) bad.push(f + ':' + m[1]);
+  });
+  eq(bad, []);
+});

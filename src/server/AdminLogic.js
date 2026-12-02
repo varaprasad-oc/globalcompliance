@@ -26,7 +26,7 @@ var ADMIN_TABS = {
 var PRICING_TABS = ['Markets', 'Currencies', 'Slabs', 'Packages', 'PriceItems', 'CommsTiers', 'CommercialTerms'];
 
 /** Validate and type a row before saving. Returns {ok, row, errors}. */
-function coerceAdminRow(tab, headers, obj) {
+function coerceAdminRow(tab, headers, obj, ctx) {
   var cfg = ADMIN_TABS[tab];
   if (!cfg) return { ok: false, errors: ['This tab cannot be edited in the app: ' + tab] };
   var errors = [], row = {};
@@ -42,10 +42,9 @@ function coerceAdminRow(tab, headers, obj) {
   });
   if (!row[cfg.key] && row[cfg.key] !== 0) errors.push(cfg.key + ' is required');
   if (tab === 'Users') {
-    if (!/^[^@\s]+@optculture\.com$/i.test(row.email)) errors.push('User email must end with @optculture.com');
-    if (['Rep', 'Manager', 'Superadmin'].indexOf(row.role) === -1) errors.push('Role must be Rep, Manager or Superadmin');
-    if (row.manager_email && !/@optculture\.com$/i.test(row.manager_email)) errors.push('Manager email must end with @optculture.com');
     row.email = String(row.email).toLowerCase();
+    row.manager_email = String(row.manager_email || '').toLowerCase();
+    userRowErrors(row, (ctx && ctx.users) || null, {}).forEach(function (e) { errors.push(e); });
   }
   ['discount'].forEach(function (k) { if (k in row && row[k] !== '' && (row[k] < 0 || row[k] >= 1)) errors.push('discount must be between 0 and 0.99 (e.g. 0.25 for 25%)'); });
   if (tab === 'Currencies' && !(row.fx_rate > 0)) errors.push('fx_rate must be greater than 0');
@@ -60,6 +59,78 @@ function coerceAdminRow(tab, headers, obj) {
   if (tab === 'Templates' && ['PROPOSAL', 'ORDER_FORM', 'MSA'].indexOf(row.doc_type) === -1) errors.push('doc_type must be PROPOSAL, ORDER_FORM or MSA');
   if (tab === 'Templates' && ['EN', 'AR', 'BI'].indexOf(row.language) === -1) errors.push('language must be EN, AR or BI');
   return { ok: errors.length === 0, row: row, errors: errors };
+}
+
+/* ---------- users: onboarding rules (decision 2026-12-02) ---------- */
+
+/** Active users who can be a reporting manager: Managers and Superadmins. */
+function managerOptions(users) {
+  return (users || []).filter(function (u) { return (u.role === 'Manager' || u.role === 'Superadmin') && isTrue(u.active); })
+    .map(function (u) { return { email: String(u.email).toLowerCase(), name: u.name || u.email, role: u.role }; })
+    .sort(function (a, b) { return a.name.localeCompare(b.name); });
+}
+
+/**
+ * Required fields for a user (Admin "Add user" and "Request access"): email @optculture.com, name, role, region, phone;
+ * a Rep must report to an active Manager/Superadmin. opts.request: only Rep or Manager can be requested.
+ * users = current Users rows (null skips the manager-exists check). Returns a list of errors.
+ */
+function userRowErrors(row, users, opts) {
+  opts = opts || {};
+  var e = [], email = String(row.email || '').toLowerCase(), mgr = String(row.manager_email || '').toLowerCase();
+  var roles = opts.request ? ['Rep', 'Manager'] : ['Rep', 'Manager', 'Superadmin'];
+  if (!/^[^@\s]+@optculture\.com$/i.test(email)) e.push('User email must end with @optculture.com');
+  if (String(row.name || '').trim().length < 2) e.push('Full name is required');
+  if (roles.indexOf(row.role) === -1) e.push('Role must be ' + roles.join(' or '));
+  if (!String(row.region || '').trim()) e.push('Region is required');
+  if (String(row.phone || '').replace(/\D/g, '').length < 7 || /[^0-9+()\s.-]/.test(String(row.phone || ''))) e.push('A valid phone number is required (e.g. +971 50 123 4567)');
+  if (mgr && !/@optculture\.com$/i.test(mgr)) e.push('Manager email must end with @optculture.com');
+  if (mgr && mgr === email) e.push('A user cannot report to themselves');
+  if (row.role === 'Rep' && !mgr) e.push('Please choose the reporting manager for this Rep');
+  if (mgr && users && !managerOptions(users).some(function (m) { return m.email === mgr; })) e.push('Reporting manager must be an active Manager or Superadmin');
+  if (mgr && users && reportsTo(users, mgr, email)) e.push('Circular reporting: ' + mgr + ' already reports to ' + email);
+  if (users && !opts.request) {
+    var others = users.filter(function (u) { return String(u.email).toLowerCase() !== email && u.role === 'Superadmin' && isTrue(u.active); });
+    if (!others.length && !(row.role === 'Superadmin' && isTrue(row.active))) e.push('At least one active Superadmin must remain');
+  }
+  return e;
+}
+
+/** Does `email` report (directly or indirectly) to `managerEmail`? */
+function reportsTo(users, email, managerEmail) {
+  var by = {}, seen = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = String(u.manager_email || '').toLowerCase(); });
+  var cur = by[String(email).toLowerCase()];
+  while (cur && !seen[cur]) {
+    if (cur === String(managerEmail).toLowerCase()) return true;
+    seen[cur] = true; cur = by[cur];
+  }
+  return false;
+}
+
+/** A manager's whole team: everyone reporting to them directly or through other managers (not the manager). */
+function teamEmails(users, managerEmail) {
+  var m = String(managerEmail || '').toLowerCase();
+  return (users || []).map(function (u) { return String(u.email).toLowerCase(); }).filter(function (e) { return e !== m && reportsTo(users, e, m); });
+}
+
+/** Access requests: a pending request can be decided for 14 days. */
+var ACCESS_REQUEST_DAYS = 14;
+function accessRequestState(rec, now) {
+  if (!rec) return 'NOT_FOUND';
+  if (rec.status && rec.status !== 'Pending') return String(rec.status).toUpperCase();
+  var t = Date.parse(rec.requested_at instanceof Date ? rec.requested_at.toISOString() : String(rec.requested_at || ''));
+  if (isNaN(t) || new Date(now).getTime() - t > ACCESS_REQUEST_DAYS * 86400000) return 'EXPIRED';
+  return 'PENDING';
+}
+
+/** The Users row created when a request is approved (edits = role/manager chosen by the Superadmin). */
+function userRowFromRequest(req, edits) {
+  edits = edits || {};
+  var role = edits.role || req.role;
+  return { email: String(req.email).toLowerCase(), name: req.name, role: role,
+    manager_email: String(edits.manager_email !== undefined ? edits.manager_email : req.manager_email || '').toLowerCase(),
+    region: req.region, phone: req.phone, active: true, title: req.title || '' };
 }
 
 /** Copy of the pricing tabs (stored with a deal at first save). */

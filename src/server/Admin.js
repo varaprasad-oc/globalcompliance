@@ -23,7 +23,7 @@ function apiAdminGetTab(tab) {
 function apiAdminSaveRow(tab, rowNumber, obj, reason) {
   var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
   var headers = SEED[tab] && SEED[tab].headers;
-  var res = coerceAdminRow(tab, headers || [], obj || {});
+  var res = coerceAdminRow(tab, headers || [], obj || {}, tab === 'Users' ? { users: readRecords_('Users').filter(function (u) { return u._row !== rowNumber; }).concat([]) } : null);
   if (!res.ok) throw new Error(res.errors.join('; '));
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);

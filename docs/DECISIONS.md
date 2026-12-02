@@ -201,3 +201,11 @@ Proposal · Quotation & Order Form · Terms of Service · PDPL (DPA)
 - Existing proposal-stage deals become Order Form drafts when opened (data kept; Order Form package defaults to the first quoted package).
 - Order Form numbers: **OC-Q-yyyy-mm-0001**, counter restarts each month (Numbering row ORDER_FORM, year column "2026-11").
 - Live template: "TEMPLATE – Order Form (EN) v1.3" (1ysPBpePlyq1wJ40tTeRnxFRhk329Oy3FNxQFUwJhLyc), registered after the code deploy; Proposal template deactivated then.
+
+## 2026-12-02 – User onboarding and request access
+- Add user (Admin → Users) is a proper form. Required: @optculture.com email, full name, role, region, phone; title optional; Active ticked by default.
+- A **Rep must have a reporting manager**, chosen from a dropdown of active Managers/Superadmins. For a Manager it is optional; a Superadmin has none.
+- Managers see their **whole team**: direct reports plus everyone under managers who report to them. Circular reporting is refused, and at least one active Superadmin must always remain.
+- Request access: an @optculture.com person not yet set up sees the same form (email locked; role Rep or Manager only, never Superadmin). The request goes to the AccessRequests tab and Amith is emailed with **Approve / Reject** buttons.
+- **One-click approve** from the email: it activates immediately, but only when the person clicking is signed in as an active Superadmin. Forwarded links and link scanners are refused. Requests expire after 14 days, and each person can send at most 3 per day.
+- Requests also appear on the Approvals screen, where Amith can change the role or manager before approving. The requester is emailed with the app link, and their manager is copied on that email.

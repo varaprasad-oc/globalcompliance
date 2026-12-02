@@ -199,9 +199,7 @@ function canAccessDeal(user, ownerEmail, users) {
   if (user.role === 'Superadmin') return true;
   if (owner === user.email) return true;
   if (user.role === 'Manager') {
-    return (users || []).some(function (u) {
-      return String(u.email).toLowerCase() === owner && String(u.manager_email).toLowerCase() === user.email;
-    });
+    return reportsTo(users, owner, user.email);  // whole team, incl. reps of managers who report to this manager
   }
   return false;
 }

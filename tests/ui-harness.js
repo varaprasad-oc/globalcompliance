@@ -7,8 +7,17 @@ const ctx = vm.createContext({ console });
 const M = ctx.masterFromSeed(ctx.SEED);
 M.Templates = ['PROPOSAL', 'ORDER_FORM', 'MSA'].map((t) => ({ doc_type: t, language: 'EN', file_id: 'f-' + t, active: true })).concat([{ doc_type: 'MSA', language: 'AR', file_id: 'f-ar', active: true }]);
 let USER = { ok: true, email: 'varaprasad@optculture.com', name: 'Varaprasad SN', role: 'Manager' };
-const store = { deals: {}, clients: [], approvals: [] }; let seq = 0;
+const store = { deals: {}, clients: [], approvals: [], access: [] }; let seq = 0;
 const api = {
+  apiAccessRequestForm: () => ({ email: USER.email, managers: ctx.managerOptions(M.Users), regions: ['Global', 'MEA'], prefill: null, pending: null }),
+  apiRequestAccess: (f) => { const row = Object.assign({}, f, { email: USER.email, active: true }); const e = ctx.userRowErrors(row, M.Users, { request: true }); if (e.length) throw new Error(e.join('; '));
+    store.access.push({ requestId: 'AR-1', email: USER.email, name: f.name, role: f.role, managerEmail: f.manager_email, region: f.region, phone: f.phone, title: f.title, requestedAt: new Date().toISOString(), req: f }); return { ok: true }; },
+  apiListAccessRequests: () => store.access.filter((a) => !a.decision),
+  apiManagerOptions: () => ctx.managerOptions(M.Users),
+  apiDecideAccessRequest: (id, d, edits) => { const a = store.access.find((x) => x.requestId === id); a.decision = d;
+    if (d === 'Approved') { const row = ctx.userRowFromRequest({ email: a.email, name: a.name, role: a.role, manager_email: a.managerEmail, region: a.region, phone: a.phone, title: a.title }, edits);
+      const e = ctx.userRowErrors(row, M.Users, {}); if (e.length) throw new Error(e.join('; ')); M.Users.push(row); }
+    return { ok: true, message: a.name + (d === 'Approved' ? ' can now use the app' : ' rejected') }; },
   apiBootstrap: () => ({ user: USER, lists: { features: ctx.featureMatrix(M, M.Packages.map((r) => r.package)), markets: M.Markets.map((r) => r.market), currencies: M.Currencies.map((r) => r.code), packages: M.Packages.map((r) => r.package), countries: M.Countries,
     addOns: M.PriceItems.filter((r) => r.category === 'ADDON').map((r) => ({ id: r.item_id, label: r.label, packages: r.packages })),
     oneTimeItems: M.PriceItems.filter((r) => r.category === 'ONE_TIME' && r.item_id !== 'STORE_INSTALL').map((r) => ({ id: r.item_id, label: r.label, unit: r.unit })) } }),
@@ -51,7 +60,7 @@ const api = {
   apiDashboard: () => { const rows = Object.values(store.deals).map(ctx.dealSummary); return { stats: ctx.dashboardStats(rows, [{ email: 'varaprasad@optculture.com', name: 'Varaprasad SN' }], new Date(), { periodDays: (arguments[0] || {}).periodDays, staleDays: 60, partners: [{ partner_id: 'P-1', name: 'Gulf Retail Advisors' }] }), deals: rows }; },
   apiAdminTabs: () => Object.keys(ctx.ADMIN_TABS),
   apiAdminGetTab: (tab) => ({ tab, headers: ctx.SEED[tab].headers, key: ctx.ADMIN_TABS[tab].key, rows: M[tab].map((r, i) => Object.assign({ _row: i + 2 }, r)) }),
-  apiAdminSaveRow: (tab, rowNo, obj) => { const r = ctx.coerceAdminRow(tab, ctx.SEED[tab].headers, obj); if (!r.ok) throw new Error(r.errors.join('; '));
+  apiAdminSaveRow: (tab, rowNo, obj) => { const r = ctx.coerceAdminRow(tab, ctx.SEED[tab].headers, obj, tab === 'Users' ? { users: M.Users.filter((u, i) => i + 2 !== rowNo) } : null); if (!r.ok) throw new Error(r.errors.join('; '));
     if (rowNo) M[tab][rowNo - 2] = r.row; else M[tab].push(r.row); return { ok: true, changed: ['x'] }; },
   apiAdminCheckTemplate: () => ({ title: 'Doc', unknown: ['Typo'], ifBalanced: true, ok: false }),
   apiResyncSharing: () => 0,
@@ -168,16 +177,39 @@ const api = {
   check('Status Pending approval', (await p.textContent('#dealStatus')).includes('Pending approval'));
   await p.screenshot({ path: path.join(out, 'stage1-review.png'), fullPage: true });
 
+  // ---------- someone not set up yet requests access ----------
+  const keepUser = USER;
+  USER = { ok: false, email: 'newbie@optculture.com', canRequest: true, reason: 'Your account is not set up yet. Request access below – Amith (superadmin) will be emailed.' };
+  await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('#accessSend'); await p.waitForTimeout(200);
+  check('Not-set-up user sees the Request access form with their email locked', (await p.isDisabled('[data-u=email]')) && (await p.inputValue('[data-u=email]')) === 'newbie@optculture.com');
+  check('Request form offers only Rep or Manager', JSON.stringify(await p.$$eval('[data-u=role] option', (o) => o.map((x) => x.value))) === JSON.stringify(['', 'Rep', 'Manager']));
+  const mgrList = await p.$$eval('[data-u=manager_email] option', (o) => o.map((x) => x.value).filter(String));
+  check('Reporting-manager dropdown lists only active Managers/Superadmin', mgrList.length === 2 && mgrList.includes('amith@optculture.com') && mgrList.includes('varaprasad@optculture.com'), mgrList);
+  await p.selectOption('[data-u=role]', 'Rep'); await p.fill('[data-u=name]', 'New Bie'); await p.fill('[data-u=region]', 'MEA'); await p.fill('[data-u=phone]', '+971 50 111 2222');
+  await p.click('#accessSend'); await p.waitForTimeout(200);
+  check('Rep without a reporting manager is stopped', (await p.textContent('#toast')).includes('reporting manager') && store.access.length === 0);
+  await p.selectOption('[data-u=manager_email]', 'varaprasad@optculture.com');
+  await p.screenshot({ path: path.join(out, 'request-access.png'), fullPage: true });
+  await p.click('#accessSend'); await p.waitForTimeout(300);
+  check('Request sent: confirmation shown', (await p.textContent('#accessBox')).includes('Request sent') && store.access.length === 1 && store.access[0].managerEmail === 'varaprasad@optculture.com');
+  USER = keepUser;
+
   // ---------- Amith approves the proposal pricing ----------
   USER = { ok: true, email: 'amith@optculture.com', name: 'Amith Lulla', role: 'Superadmin' };
   await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('#view-dash:not(.hidden)'); await p.waitForTimeout(600);
   check('Superadmin dashboard shows the pending approval as an action', (await p.textContent('#dash')).includes('Waiting for Amith'));
-  check('Approvals menu shows 1 pending', (await p.textContent('#apprCount')).trim() === '1');
-  await p.click('nav a[data-view="appr"]'); await p.waitForTimeout(400);
+  check('Approvals menu counts the deal and the access request', (await p.textContent('#apprCount')).trim() === '2');
+  await p.click('nav a[data-view="appr"]'); await p.waitForTimeout(500);
+  check('Access request card shows the person, role and manager', (await p.textContent('#accessReq')).includes('New Bie') && (await p.inputValue('[data-ar-mgr]')) === 'varaprasad@optculture.com');
+  await (await p.$('#accessCard')).screenshot({ path: path.join(out, 'access-request-card.png') });
+  await p.click('[data-ar-do="Approved"]'); await p.waitForTimeout(400);
+  check('Approving adds the user (active, reporting to Varaprasad) and clears the card', M.Users.some((u) => u.email === 'newbie@optculture.com' && u.active === true && u.manager_email === 'varaprasad@optculture.com') && await p.isHidden('#accessCard'));
+  check('Varaprasad now sees the new rep\'s deals (whole team)', ctx.canAccessDeal({ ok: true, email: 'varaprasad@optculture.com', role: 'Manager' }, 'newbie@optculture.com', M.Users));
+  check('Approvals count back to 1', (await p.textContent('#apprCount')).trim() === '1');
   const ap = await p.textContent('#appr');
   check('Approval card leads with "Needs your approval": item, standard USD 75, proposed USD 70, -6.7%', ap.includes('Needs your approval') && (await p.textContent('.appr-items')).includes('Loyalty plan – licence') && (await p.textContent('.appr-items')).includes('USD 75') && (await p.textContent('.appr-items')).includes('-6.7%'));
-  check('Full pricing is collapsed; draft PDF link (no Doc link)', !(await p.isVisible('.appr-card details table')) && ap.includes('Draft PDF'));
-  await (await p.$('.appr-card')).screenshot({ path: path.join(out, 'approval-card.png') });
+  check('Full pricing is collapsed; draft PDF link (no Doc link)', !(await p.isVisible('#appr .appr-card details table')) && ap.includes('Draft PDF'));
+  await (await p.$('#appr .appr-card')).screenshot({ path: path.join(out, 'approval-card.png') });
   await p.click('[data-decide="Approved"]'); await p.waitForTimeout(700);
   check('Approve shows the processing/success dialog', (await p.textContent('#busyBox')).includes('final documents created'));
   await p.click('#busyStay'); await p.waitForTimeout(200);
@@ -269,6 +301,20 @@ const api = {
   check('Admin validation rejects a non-number price', (await p.textContent('#toast')).includes('must be a number'));
   await p.fill('[data-adm-f="price_per_site_month"]', '130'); await p.click('#admSave'); await p.waitForTimeout(400);
   check('New deals use the new price', ctx.buildQuote(M, { market: 'Developed', currency: 'USD', stores: 1, ecomSites: 0, packages: ['Loyalty'] }).packages[0].standardPricePerSite === 130);
+  await p.selectOption('#admTab', 'Users'); await p.waitForTimeout(400);
+  await p.click('#admAdd'); await p.waitForTimeout(200);
+  check('Admin Add user: proper form, Active ticked by default', (await p.isChecked('[data-u=active]')) && (await p.textContent('#admEdit')).includes('Reporting manager'));
+  await p.fill('[data-u=email]', 'second.rep@optculture.com'); await p.fill('[data-u=name]', 'Second Rep'); await p.selectOption('[data-u=role]', 'Rep');
+  await p.fill('[data-u=region]', 'MEA'); await p.click('#admSave'); await p.waitForTimeout(200);
+  check('Admin Add user: missing phone and manager are flagged', (await p.textContent('#toast')).includes('phone') && (await p.textContent('#toast')).includes('reporting manager'));
+  await p.fill('[data-u=phone]', '+971 50 333 4444'); await p.selectOption('[data-u=manager_email]', 'newbie@optculture.com').catch(() => {});
+  check('A Rep is not offered as a manager', !(await p.$$eval('[data-u=manager_email] option', (o) => o.map((x) => x.value))).includes('newbie@optculture.com'));
+  await p.selectOption('[data-u=role]', 'Superadmin');
+  check('Superadmin hides the manager field', await p.isHidden('[data-u-mgr]'));
+  await p.selectOption('[data-u=role]', 'Rep'); await p.selectOption('[data-u=manager_email]', 'varaprasad@optculture.com');
+  await p.screenshot({ path: path.join(out, 'admin-add-user.png'), fullPage: true });
+  await p.click('#admSave'); await p.waitForTimeout(400);
+  check('Admin Add user saved with manager and active', M.Users.some((u) => u.email === 'second.rep@optculture.com' && u.manager_email === 'varaprasad@optculture.com' && u.active === true), (await p.textContent('#toast')));
   await p.selectOption('#admTab', 'EmailTemplates'); await p.waitForTimeout(400);
   await p.click('[data-adm="3"]'); await p.waitForTimeout(200);
   check('Admin: email templates editable (multi-line body, placeholder help)', (await p.$eval('[data-adm-f="body"]', (e) => e.tagName)) === 'TEXTAREA' && (await p.textContent('#admEdit')).includes('Placeholders'));

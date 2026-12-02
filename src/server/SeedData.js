@@ -301,6 +301,11 @@ var SEED = {
       'otp_hash', 'otp_expires', 'otp_attempts', 'otp_sends', 'sent_by', 'accepted_name', 'accepted_title', 'accepted_email',
       'accepted_at', 'method', 'signed_file_id', 'session_hash', 'session_expires', 'cc_emails']
   },
+  AccessRequests: {
+    kind: 'record',
+    headers: ['request_id', 'token_hash', 'email', 'name', 'role', 'manager_email', 'region', 'phone', 'title', 'status',
+      'requested_at', 'decided_by', 'decided_at', 'note']
+  },
   AuditLog: {
     kind: 'record',
     headers: ['timestamp', 'user_email', 'action', 'deal_id', 'doc_no', 'details']

@@ -17,6 +17,7 @@ Legend: ✅ done · 🟡 in progress · ⏳ blocked (waiting on input) · ☐ no
 | 10 | UAT & go-live | 🟡 | Security fixes (formula injection, server-owned deal fields, cell size), daily backup + failure alerts, go-live check (UI + editor), UAT script (17 scenarios), user/admin guides, go-live plan (53 unit tests + 31 browser checks). Remaining: v10 deploy, live UAT, pilot, blockers in docs/GO_LIVE.md |
 
 ## Log
+
 - 2026-11-14: Plan agreed. Repo scaffolded. Offline work started on Sprints 1–3 while waiting for the Drive.
 - 2026-11-14: Pricing engine + 14 tests passing; Apps Script scaffold, auth, Master Sheet setup script, price calculator UI committed. Shared Drive received (view-only access, so it's blocked).
 - 2026-11-14: Sprint 4 engine built offline (21/21 tests). SECURITY.md and DEPLOY.md written. Drive access is still view-only.
@@ -41,3 +42,4 @@ Legend: ✅ done · 🟡 in progress · ⏳ blocked (waiting on input) · ☐ no
 - 2026-11-21: Live = team deployment version 25 + public acceptance deployment version 26 (commit 43c39be, flow v2).
 - 2026-11-21: Live = team deployment version 28 + public acceptance deployment version 27 ("v24 – branded client links", commit c9cba83). ACCEPT_BASE_URL = https://salestools.optculturecx.com/accept/.
 - 2026-11-22: Live = public acceptance deployment version 29 + team deployment version 30 ("v25 – client page on Netlify (no Google login)", commit 47a56fa). Client page served by Netlify; signed-in test passed.
+- 2026-12-02 – **User onboarding**: Admin Add-user form (required fields, manager dropdown for Reps, Active default), Request access form + AccessRequests tab + one-click Superadmin approval email, access requests on Approvals, whole-team manager visibility (multi-level). Tests: unit + harness. Live: AccessRequests tab created. Deploy pending.

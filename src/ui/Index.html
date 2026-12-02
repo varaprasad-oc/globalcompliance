@@ -286,6 +286,7 @@
 
       <!-- ===================== APPROVALS ===================== -->
       <div id="view-appr" class="hidden">
+        <div class="card hidden" id="accessCard"><h2>Access requests</h2><div id="accessReq"></div></div>
         <div class="card"><h2>Approvals</h2><div id="appr">Loading…</div></div>
       </div>
 
@@ -411,7 +412,7 @@
   // ---------- boot ----------
   run('apiBootstrap').then(function (b) {
     BOOT = b;
-    if (!b.user.ok) return deny(b.user.reason);
+    if (!b.user.ok) { deny(b.user.reason); if (b.user.canRequest) { $('denied').querySelector('h2').textContent = 'Welcome to OptCulture Sales Docs'; showAccessRequest(); } return; }
     $('who').textContent = b.user.name + ' · ' + b.user.role;
     $('nav').classList.remove('hidden');
     if (b.user.role === 'Superadmin') { qa('.role-admin').forEach(function (e) { e.classList.remove('hidden'); }); refreshApprCount(); }
@@ -420,6 +421,57 @@
   }).catch(function (e) { deny(e.message); });
 
   function deny(msg) { $('who').textContent = ''; $('denied').classList.remove('hidden'); $('deniedMsg').textContent = msg; }
+
+  // ---------- request access (person not set up yet) ----------
+  function userFormHtml(o) {  // shared by "Request access" and Admin → Users. o = {row, managers, regions, admin}
+    var r = o.row || {}, roles = o.admin ? ['Rep', 'Manager', 'Superadmin'] : ['Rep', 'Manager'];
+    var mgrOpts = '<option value="">— select reporting manager —</option>' + o.managers.map(function (m) {
+      return '<option value="' + esc(m.email) + '"' + (String(r.manager_email || '').toLowerCase() === m.email ? ' selected' : '') + '>' + esc(m.name) + ' (' + esc(m.role) + ')</option>'; }).join('');
+    return '<div class="grid">' +
+      '<div><label>Email <span class="req">*</span></label><input data-u="email" value="' + esc(r.email || '') + '"' + (o.lockEmail ? ' disabled' : ' placeholder="name@optculture.com"') + '></div>' +
+      '<div><label>Full name <span class="req">*</span></label><input data-u="name" value="' + esc(r.name || '') + '"></div>' +
+      '<div><label>Role <span class="req">*</span></label><select data-u="role"><option value="">— select —</option>' + roles.map(function (x) { return '<option' + (r.role === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+      '<div data-u-mgr><label>Reporting manager <span class="req" data-u-mgrreq>*</span> <span class="muted" style="font-size:12px">sees all deals of their team</span></label><select data-u="manager_email">' + mgrOpts + '</select></div>' +
+      '<div><label>Region <span class="req">*</span></label><input data-u="region" list="uRegions" value="' + esc(r.region || '') + '"><datalist id="uRegions">' + (o.regions || []).map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></div>' +
+      '<div><label>Phone <span class="req">*</span></label><input data-u="phone" value="' + esc(r.phone || '') + '" placeholder="+971 50 123 4567"></div>' +
+      '<div><label>Title <span class="muted">(optional)</span></label><input data-u="title" value="' + esc(r.title || '') + '" placeholder="e.g. Account Executive"></div>' +
+      (o.admin ? '<div><label>Active</label><label style="font-weight:normal"><input type="checkbox" data-u="active" style="width:auto"' + (r.active === undefined || r.active === '' || r.active === true || String(r.active).toUpperCase() === 'TRUE' ? ' checked' : '') + '> User can sign in</label></div>' : '') +
+      '</div>';
+  }
+  function wireUserForm(box) {
+    var role = box.querySelector('[data-u=role]'), mgr = box.querySelector('[data-u-mgr]'), req = box.querySelector('[data-u-mgrreq]');
+    var upd = function () { mgr.classList.toggle('hidden', role.value === 'Superadmin'); req.classList.toggle('hidden', role.value !== 'Rep'); };
+    role.onchange = upd; upd();
+  }
+  function readUserForm(box) {
+    var o = {};
+    box.querySelectorAll('[data-u]').forEach(function (e) { o[e.dataset.u] = e.type === 'checkbox' ? e.checked : e.value.trim(); });
+    if (o.role === 'Superadmin') o.manager_email = '';
+    var miss = [];
+    if (!o.email) miss.push('email'); if (!o.name) miss.push('full name'); if (!o.role) miss.push('role'); if (!o.region) miss.push('region'); if (!o.phone) miss.push('phone');
+    if (o.role === 'Rep' && !o.manager_email) miss.push('reporting manager');
+    return { data: o, missing: miss };
+  }
+  function showAccessRequest() {
+    var box = document.createElement('div'); box.id = 'accessBox'; $('denied').appendChild(box);
+    box.innerHTML = 'Loading…';
+    run('apiAccessRequestForm').then(function (f) {
+      if (f.alreadyActive) { location.reload(); return; }
+      var pend = f.pending ? '<p class="badge warn" style="display:inline-block">Request sent on ' + esc(new Date(f.pending.requestedAt).toLocaleString()) + ' – waiting for Amith. You can update it below.</p>' : '';
+      box.innerHTML = '<h3>Request access</h3>' + pend + '<p class="muted">Fill in your details. Amith (superadmin) gets an email and can approve with one click; you will be emailed when your access is ready.</p>' +
+        userFormHtml({ row: Object.assign({ email: f.email }, f.prefill || {}), managers: f.managers, regions: f.regions, lockEmail: true }) +
+        '<p><button id="accessSend">' + (f.pending ? 'Update request' : 'Send request') + '</button></p>';
+      wireUserForm(box);
+      $('accessSend').onclick = function () {
+        var r = readUserForm(box);
+        if (r.missing.length) { toast('Please fill in: ' + r.missing.join(', ')); return; }
+        $('accessSend').disabled = true; $('accessSend').textContent = 'Sending…';
+        run('apiRequestAccess', r.data).then(function () {
+          box.innerHTML = '<h3>Request sent</h3><p>Thank you, ' + esc(r.data.name) + '. Amith has been emailed and will review your request. You will get an email at <b>' + esc(f.email) + '</b> when your access is ready – then reload this page.</p>';
+        }).catch(function () { $('accessSend').disabled = false; $('accessSend').textContent = 'Send request'; });
+      };
+    }).catch(function (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; });
+  }
 
   qa('nav a[data-view]').forEach(function (a) { a.onclick = function () { if (a.dataset.view === 'deal' && a.id === 'navNew') newDeal(); show(a.dataset.view); }; });
   function show(v) {
@@ -1194,13 +1246,42 @@
   }
 
   // ---------- approvals (Superadmin) ----------
+  var APPR_N = { deals: 0, access: 0 }, ADM_USERS = null;
+  function setApprCount() { var n = APPR_N.deals + APPR_N.access, b = $('apprCount'); b.textContent = n; b.classList.toggle('hidden', !n); }
   function refreshApprCount() {
-    run('apiListApprovals').then(function (list) { var b = $('apprCount'); b.textContent = list.length; b.classList.toggle('hidden', !list.length); });
+    run('apiListApprovals').then(function (list) { APPR_N.deals = list.length; setApprCount(); });
+    run('apiListAccessRequests').then(function (list) { APPR_N.access = list.length; setApprCount(); });
+  }
+  function loadAccessRequests() {
+    run('apiListAccessRequests').then(function (list) {
+      APPR_N.access = list.length; setApprCount();
+      $('accessCard').classList.toggle('hidden', !list.length);
+      if (!list.length) return;
+      var mgrs = (ADM_USERS || []);
+      $('accessReq').innerHTML = list.map(function (a) {
+        return '<div class="card appr-card" data-ar="' + esc(a.requestId) + '"><div class="bar"><span><b>' + esc(a.name) + '</b> <span class="muted">' + esc(a.email) + '</span></span><span class="muted">requested ' + esc(new Date(a.requestedAt).toLocaleString()) + '</span></div>' +
+          '<div class="grid" style="margin-top:8px"><div><label>Role</label><select data-ar-role>' + ['Rep', 'Manager'].map(function (x) { return '<option' + (x === a.role ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+          '<div><label>Reporting manager</label><select data-ar-mgr><option value="">— none —</option>' + mgrs.map(function (m) { return '<option value="' + esc(m.email) + '"' + (m.email === String(a.managerEmail).toLowerCase() ? ' selected' : '') + '>' + esc(m.name) + ' (' + esc(m.role) + ')</option>'; }).join('') + '</select></div>' +
+          '<div><label>Region · Phone</label><div style="padding-top:8px">' + esc(a.region) + ' · ' + esc(a.phone) + '</div></div><div><label>Title</label><div style="padding-top:8px">' + esc(a.title || '—') + '</div></div>' +
+          '<div class="wide"><label>Note to the person (optional, sent if rejected)</label><input data-ar-note></div></div>' +
+          '<div class="bar" style="margin-top:8px;justify-content:flex-end"><button class="secondary" data-ar-do="Rejected">Reject</button> <button data-ar-do="Approved">Approve</button></div></div>';
+      }).join('');
+      qa('[data-ar-do]').forEach(function (b) {
+        b.onclick = function () {
+          var card = b.closest('[data-ar]'), d = b.dataset.arDo;
+          b.disabled = true; b.textContent = d === 'Approved' ? 'Approving…' : 'Rejecting…';
+          run('apiDecideAccessRequest', card.dataset.ar, d, { role: card.querySelector('[data-ar-role]').value, manager_email: card.querySelector('[data-ar-mgr]').value }, card.querySelector('[data-ar-note]').value)
+            .then(function (r) { toast(r.message); loadAccessRequests(); })
+            .catch(function () { b.disabled = false; b.textContent = d === 'Approved' ? 'Approve' : 'Reject'; });
+        };
+      });
+    });
   }
   function loadApprovals() {
     $('appr').innerHTML = 'Loading…';
+    if (!ADM_USERS) run('apiManagerOptions').then(function (m) { ADM_USERS = m; loadAccessRequests(); }); else loadAccessRequests();
     run('apiListApprovals').then(function (list) {
-      $('apprCount').textContent = list.length; $('apprCount').classList.toggle('hidden', !list.length);
+      APPR_N.deals = list.length; setApprCount();
       if (!list.length) { $('appr').innerHTML = '<p class="muted">Nothing waiting for approval.</p>'; return; }
       $('appr').innerHTML = list.map(function (a) {
         var c = a.currency, items = a.items || [];
@@ -1324,6 +1405,7 @@
   }
   function admEdit(row) {
     var box = $('admEdit'); box.classList.remove('hidden');
+    if (ADM.tab === 'Users') return admUserEdit(row, box);
     box.innerHTML = '<h3 style="margin-top:0">' + (row ? 'Edit ' + esc(row[ADM.key]) : 'Add row') + ' – ' + esc(ADM.tab) + '</h3><div class="grid">' + ADM.headers.map(function (h) {
       var v = row ? row[h] : '';
       var long = String(v || '').length > 60 || /description|prompt|label|address|subject|body/.test(h);
@@ -1336,6 +1418,25 @@
       var o = {}; qa('[data-adm-f]').forEach(function (e) { o[e.dataset.admF] = e.value; });
       $('admSave').disabled = true;
       run('apiAdminSaveRow', ADM.tab, row ? row._row : null, o, $('admReason').value).then(function (r) { toast('Saved (' + r.changed.length + ' field(s) changed)'); admLoad(ADM.tab); })
+        .catch(function () { $('admSave').disabled = false; });
+    };
+    box.scrollIntoView({ behavior: 'smooth' });
+  }
+  function admUserEdit(row, box) {
+    var managers = ADM.rows.filter(function (u) { return (u.role === 'Manager' || u.role === 'Superadmin') && (u.active === true || String(u.active).toUpperCase() === 'TRUE') && (!row || u.email !== row.email); })
+      .map(function (u) { return { email: String(u.email).toLowerCase(), name: u.name || u.email, role: u.role }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    var regions = ADM.rows.map(function (u) { return u.region; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).sort();
+    box.innerHTML = '<h3 style="margin-top:0">' + (row ? 'Edit user ' + esc(row.email) : 'Add user') + '</h3>' +
+      userFormHtml({ row: row || {}, managers: managers, regions: regions, admin: true, lockEmail: !!row }) +
+      '<div class="grid"><div class="wide"><label>Reason for the change (kept in ChangeLog)</label><input id="admReason"></div></div>' +
+      '<p><button id="admSave">Save</button> <button class="secondary" id="admCancel">Cancel</button></p>';
+    wireUserForm(box);
+    $('admCancel').onclick = function () { box.classList.add('hidden'); };
+    $('admSave').onclick = function () {
+      var r = readUserForm(box);
+      if (r.missing.length) { toast('Please fill in: ' + r.missing.join(', ')); return; }
+      $('admSave').disabled = true;
+      run('apiAdminSaveRow', 'Users', row ? row._row : null, r.data, $('admReason').value).then(function (x) { toast('Saved (' + x.changed.length + ' field(s) changed)'); admLoad('Users'); })
         .catch(function () { $('admSave').disabled = false; });
     };
     box.scrollIntoView({ behavior: 'smooth' });
