@@ -1,0 +1,40 @@
+/* Browser check of the Netlify frame page (netlify/index.html). Usage: node tests/frame-ui.js */
+const { chromium } = require('playwright');
+const path = require('path'), fs = require('fs');
+const { framePageHtml, redirectsText } = require('../tools/framePage.js');
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
+(async () => {
+  const APP = 'https://script.google.com/a/macros/optculture.com/s/TEST/exec';
+  const b = await chromium.launch(); const p = await b.newPage();
+  const errors = []; p.on('pageerror', (e) => errors.push(e.message));
+  await p.route('https://script.google.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>app</p>' }));
+  await p.route('https://salestools.test/', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: framePageHtml(APP) }));
+  await p.clock.install();
+  await p.goto('https://salestools.test/');
+  ok(await p.getAttribute('#app', 'src') === APP, 'frame loads the team app URL');
+  ok(!(await p.isVisible('#help')), 'help hidden while loading');
+  await p.clock.runFor(13000);
+  ok(await p.isVisible('#help'), 'help panel shown when the app does not answer in 12 s');
+  ok((await p.getAttribute('#direct', 'href')) === APP, '"Open the app directly" goes to the team app');
+  ok((await p.getAttribute('#signin', 'href')).includes(encodeURIComponent(APP)), 'sign-in link returns to the app');
+  await p.evaluate(() => window.dispatchEvent(new MessageEvent('message', { origin: 'https://evil.example', data: { type: 'oc-app', state: 'ready' } })));
+  ok(await p.isVisible('#help'), 'message from another site is ignored');
+  await p.evaluate(() => window.dispatchEvent(new MessageEvent('message', { origin: 'https://n-abc123-0lu-script.googleusercontent.com', data: { type: 'oc-app', state: 'ready' } })));
+  ok(!(await p.isVisible('#help')), 'ready message from the Apps Script frame hides the panel');
+  await p.evaluate(() => { document.getElementById('help').style.display = 'flex'; });
+  await p.click('#retry'); ok(!(await p.isVisible('#help')), 'reload button reloads and hides the panel');
+  await p.setViewportSize({ width: 375, height: 700 }); await p.evaluate(() => { document.getElementById('help').style.display = 'flex'; });
+  ok(await p.evaluate(() => document.documentElement.scrollWidth <= 375), 'no horizontal scroll on a phone');
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));
+  const on = redirectsText(APP, true), off = redirectsText(APP, false);
+  ok(/\/\*\s+\/index\.html\s+200\n/.test(on) && on.indexOf('/accept/*') < on.indexOf('/*  /index'), 'frame ON: accept rule first, then frame page');
+  ok(/\/\*\s+https:\/\/script\.google\.com\S+\s+302!/.test(off), 'frame OFF: old redirect kept');
+  // The app's own guard (Index.html) only accepts Google frames and our site as parents.
+  const ui = fs.readFileSync(path.join(__dirname, '../src/ui/Index.html'), 'utf8');
+  const fn = new Function(ui.match(/function frameHostOk\(origin\) \{[\s\S]*?\n  \}/)[0] + '; return frameHostOk;')();
+  ok(fn('https://salestools.optculturecx.com') && fn('https://script.google.com') && fn('https://n-x-0lu-script.googleusercontent.com'), 'app guard allows our site + Google frames');
+  ok(!fn('https://evil.example') && !fn('https://salestools.optculturecx.com.evil.example') && !fn('https://googleusercontent.com.evil.example'), 'app guard refuses other sites');
+  await b.close();
+  console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
+})();

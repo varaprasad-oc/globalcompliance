@@ -1,1 +1,6 @@
-{ "publicExecUrl": "https://script.google.com/macros/s/AKfycbx07ijgy8QiIE67NqKD8NyGcxnMHuaOu2dWsz2M7yKHT3hzRiVXarCOYNZhTvW4Dxa1/exec" }
+{
+  "publicExecUrl": "https://script.google.com/macros/s/AKfycbx07ijgy8QiIE67NqKD8NyGcxnMHuaOu2dWsz2M7yKHT3hzRiVXarCOYNZhTvW4Dxa1/exec",
+  "teamExecUrl": "https://script.google.com/a/macros/optculture.com/s/AKfycbwKYpTw0Dd05z3gte-f9eSfAr8ycXRMw6lqpLMzurI-rUq4rvaH4xsTzekLg0vypcLy/exec",
+  "frame": false,
+  "_note": "frame: false = salestools.optculturecx.com redirects to the team app (old behaviour); true = frame page. Turn on only after the Apps Script deployment with ALLOWALL is live."
+}

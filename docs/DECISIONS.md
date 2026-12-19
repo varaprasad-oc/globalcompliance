@@ -234,3 +234,10 @@ Proposal · Quotation & Order Form · Terms of Service · PDPL (DPA)
    - PDFs are shared with every manager up the line.
    - The dashboard adds **Exceptions vs live**: deals with special pricing by approval level, and Won value with and without exceptions.
 8. **Delete is Superadmin only.** My Deals has "Select all matching" (every page), and a new **Clients – clean-up** list with select all. Deleting a client removes all its deals and documents, after a typed DELETE confirmation, and is logged. Everyone else changes deals by creating new versions.
+
+## 2026-12-19 – Same URL for the team app + emails from Amith (Varaprasad) – SUPERSEDES "Iframe embedding not used"
+- **Frame page**: salestools.optculturecx.com shows the team app inside a full-screen frame, so the address bar keeps our URL. The app allows framing (XFrameOptionsMode.ALLOWALL) but refuses any parent other than Google's own frames and salestools.optculturecx.com (location.ancestorOrigins check in Index.html).
+- If the app has not said "loaded" within 12 s (not signed in to Google, Safari/Brave blocking Google cookies in frames), the page offers: sign in to Google (new tab) → reload, or open the app directly (salestools.optculturecx.com/app).
+- Staged switch: tools/public.json `frame` (false = old 302 redirect). Turned on only after the Apps Script deployment with ALLOWALL is live. Client acceptance links (/accept/…) unchanged.
+- PDF and Drive links still open on Google in a new tab.
+- **Email sender**: Apps Script sends mail as the account that deployed the web app, so it can't change per login. Decision: **Amith creates both deployments** (team + public, Execute as Me), so every app email comes from amith@optculture.com. Needs: Amith Editor on the Apps Script project, Content manager on the Shared Drive, editor on the Master Sheet's protected tabs, Vertex AI User on the GCP project (AI drafting). New URLs go into Script properties (TEAM_EXEC_URL, PUBLIC_EXEC_URL) and tools/public.json. Varaprasad's old deployments stay for 14 days (access-request links), then archived.

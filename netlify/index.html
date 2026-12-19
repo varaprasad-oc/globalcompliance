@@ -4,11 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OptCulture Sales Docs</title>
-<!-- Fallback only: Netlify's _redirects normally sends visitors straight to the app. -->
-<meta http-equiv="refresh" content="0; url=https://script.google.com/a/macros/optculture.com/s/AKfycbwKYpTw0Dd05z3gte-f9eSfAr8ycXRMw6lqpLMzurI-rUq4rvaH4xsTzekLg0vypcLy/exec">
-<style>body{font-family:Arial,sans-serif;color:#1d2733;background:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:16px;text-align:center}a{color:#7B3FE4}</style>
+<link rel="icon" href="data:,">
+<style>
+html,body{margin:0;height:100%;background:#f6f5f9;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a}
+#app{position:fixed;inset:0;width:100%;height:100%;border:0;display:block}
+#help{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(246,245,249,.97);padding:16px;z-index:2}
+#help .card{background:#fff;border:1px solid #e5e3ec;border-top:3px solid #B6262B;border-radius:8px;max-width:440px;width:100%;padding:22px;text-align:center;box-sizing:border-box}
+#help h1{font-size:18px;margin:0 0 8px}#help p{font-size:14px;color:#4b5563;line-height:1.5;margin:0 0 14px}
+#help a.b,#help button{display:block;width:100%;box-sizing:border-box;margin:8px 0 0;padding:11px;border-radius:6px;font-size:14px;cursor:pointer;text-decoration:none;font-family:inherit}
+#help a.b{background:#7B3FE4;color:#fff;border:0}#help button{background:#fff;color:#7B3FE4;border:1px solid #7B3FE4}
+#help small{display:block;margin-top:12px;color:#6b7280;font-size:12px}
+</style>
 </head>
 <body>
-<p>Opening OptCulture Sales Docs…<br><a href="https://script.google.com/a/macros/optculture.com/s/AKfycbwKYpTw0Dd05z3gte-f9eSfAr8ycXRMw6lqpLMzurI-rUq4rvaH4xsTzekLg0vypcLy/exec">Click here if nothing happens</a> (sign in with your @optculture.com account).</p>
+<iframe id="app" title="OptCulture Sales Docs" allow="clipboard-read; clipboard-write"></iframe>
+<div id="help" role="dialog" aria-labelledby="hh"><div class="card">
+<h1 id="hh">Sign in to continue</h1>
+<p>The app is taking longer than usual. Usually this means you are not signed in to your <b>@optculture.com</b> Google account in this browser.</p>
+<a class="b" id="signin" target="_blank" rel="noopener">1. Sign in to Google (new tab)</a>
+<button type="button" id="retry">2. I have signed in – reload</button>
+<a class="b" id="direct" style="background:#fff;color:#4b5563;border:1px solid #e5e3ec">Open the app directly</a>
+<small>Safari or Brave? They block Google sign-in inside this page – use “Open the app directly”.</small>
+</div></div>
+<script>
+(function () {
+  var APP = "https://script.google.com/a/macros/optculture.com/s/AKfycbwKYpTw0Dd05z3gte-f9eSfAr8ycXRMw6lqpLMzurI-rUq4rvaH4xsTzekLg0vypcLy/exec";
+  var frame = document.getElementById("app"), help = document.getElementById("help"), ok = false, timer;
+  document.getElementById("direct").href = APP;
+  document.getElementById("signin").href = "https://accounts.google.com/AccountChooser?continue=" + encodeURIComponent(APP);
+  function isApp(origin) { return origin === "https://script.google.com" || /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(origin); }
+  window.addEventListener("message", function (e) {
+    if (!isApp(e.origin) || !e.data || e.data.type !== "oc-app") return;
+    ok = true; clearTimeout(timer); help.style.display = "none";
+  });
+  function load() { ok = false; help.style.display = "none"; frame.src = APP; clearTimeout(timer);
+    timer = setTimeout(function () { if (!ok) help.style.display = "flex"; }, 12000); }
+  document.getElementById("retry").onclick = load;
+  load();
+})();
+</script>
 </body>
 </html>

@@ -16,7 +16,14 @@ console.log('dist/ built: Code.gs (' + out.length + ' chars), Index.html, appssc
 const vm = require('vm');
 const pageCtx = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(root, 'src/server/AcceptPage.js'), 'utf8'), pageCtx);
-const execUrl = JSON.parse(fs.readFileSync(path.join(root, 'tools/public.json'), 'utf8')).publicExecUrl;
+const urls = JSON.parse(fs.readFileSync(path.join(root, 'tools/public.json'), 'utf8'));
+const execUrl = urls.publicExecUrl;
 fs.mkdirSync(path.join(root, 'netlify/accept'), { recursive: true });
 fs.writeFileSync(path.join(root, 'netlify/accept/index.html'), pageCtx.acceptPageHtml('netlify', { execUrl: execUrl }));
 console.log('netlify/accept/index.html built (calls ' + execUrl.slice(0, 50) + '…)');
+
+// Team app frame page (salestools.optculturecx.com keeps its URL) + Netlify rules, from tools/public.json.
+const frame = require('./framePage.js');
+fs.writeFileSync(path.join(root, 'netlify/index.html'), frame.framePageHtml(urls.teamExecUrl));
+fs.writeFileSync(path.join(root, 'netlify/_redirects'), frame.redirectsText(urls.teamExecUrl, urls.frame === true));
+console.log('netlify/index.html + _redirects built (frame ' + (urls.frame === true ? 'ON' : 'off') + ', team app ' + urls.teamExecUrl.slice(0, 60) + '…)');

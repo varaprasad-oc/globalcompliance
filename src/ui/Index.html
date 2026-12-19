@@ -426,8 +426,24 @@
   function getPath(o, p) { return p.split('.').reduce(function (a, k) { return a == null ? undefined : a[k]; }, o); }
   function setPath(o, p, v) { var ks = p.split('.'); var last = ks.pop(); ks.reduce(function (a, k) { return a[k] = a[k] || {}; }, o)[last] = v; }
 
+  // ---------- frame page (salestools.optculturecx.com shows the app inside a frame, so the address bar keeps our URL) ----------
+  var APP_SITE = 'https://salestools.optculturecx.com';
+  function frameHostOk(origin) {  // allowed parents: Google's own wrapper frames + our Netlify site
+    var h = String(origin || '').replace(/^https:\/\//, '');
+    return h === 'script.google.com' || /\.googleusercontent\.com$/.test(h) || h === 'salestools.optculturecx.com';
+  }
+  var FRAME_OK = (function () {
+    try { var a = window.location.ancestorOrigins; if (!a) return true;  // browsers without the list (Firefox): rely on Google sign-in
+      for (var i = 0; i < a.length; i++) if (!frameHostOk(a[i])) return false; } catch (e) {}
+    return true;
+  })();
+  function tellFramePage(state) { try { if (window.top !== window.self) window.top.postMessage({ type: 'oc-app', state: state }, APP_SITE); } catch (e) {} }
+  tellFramePage('loaded');
+
   // ---------- boot ----------
-  run('apiBootstrap').then(function (b) {
+  if (!FRAME_OK) { document.querySelector('main') && (document.querySelector('main').style.display = 'none'); document.body.insertAdjacentHTML('afterbegin', '<p style="padding:24px">This app can only be opened at <a href="' + APP_SITE + '">' + APP_SITE + '</a>.</p>'); }
+  if (FRAME_OK) run('apiBootstrap').then(function (b) {
+    tellFramePage('ready');
     BOOT = b; LADDER = (b.user && b.user.approvalLadder) || [];
     if (!b.user.ok) { deny(b.user.reason); if (b.user.canRequest) { $('denied').querySelector('h2').textContent = 'Welcome to OptCulture Sales Docs'; showAccessRequest(); } return; }
     $('who').textContent = b.user.name + ' · ' + b.user.role;

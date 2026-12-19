@@ -4664,7 +4664,8 @@ function doGet(e) {
   return t.evaluate()
     .setTitle(CONFIG.APP_NAME)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+    // Shown inside the frame page at salestools.optculturecx.com (decision 2026-12-19). The page itself refuses any other parent site (FRAME_HOSTS in Index.html).
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 function include(name) {

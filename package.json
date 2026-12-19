@@ -8,6 +8,7 @@
     "deploy": "clasp deploy",
     "placeholders": "node tests/gen-placeholders.js",
     "bundle": "node tools/bundle.js",
-    "test:ui": "node tests/ui-harness.js"
+    "test:ui": "node tests/ui-harness.js",
+    "test:frame": "node tests/frame-ui.js"
   }
 }
