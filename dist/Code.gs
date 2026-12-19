@@ -99,7 +99,7 @@ function sheetSafe(v) {
 var SEED = {
   Users: {
     kind: 'master',
-    headers: ['email', 'name', 'role', 'manager_email', 'region', 'phone', 'active', 'title'],
+    headers: ['email', 'name', 'role', 'manager_email', 'region', 'phone', 'active', 'title', 'discount_limit'],
     rows: [
       ['amith@optculture.com', 'Amith Lulla', 'Superadmin', '', 'Global', '', true, 'Chief Executive Officer'],
       ['varaprasad@optculture.com', 'Varaprasad SN', 'Manager', 'amith@optculture.com', 'MEA', '+971 52 904 5457', true, '']
@@ -385,7 +385,7 @@ var SEED = {
   },
   Approvals: {
     kind: 'record',
-    headers: ['approval_id', 'deal_id', 'version', 'requested_by', 'requested_at', 'reasons', 'decision', 'decided_by', 'decided_at', 'comment']
+    headers: ['approval_id', 'deal_id', 'version', 'requested_by', 'requested_at', 'reasons', 'decision', 'decided_by', 'decided_at', 'comment', 'level', 'approver_email', 'max_discount']
   },
   Acceptances: {
     kind: 'record',
@@ -958,7 +958,9 @@ function buildDocData(docType, master, deal, quote, ctx) {
     fields.SubscriptionEndDate = start ? fmtDate(_addMonths(start, term)) : term + ' months from go-live';
     fields.RenewalTerm = term + ' months';
     fields.AutoRenewal = _yesNo(com.autoRenew !== false);
-    fields.BillingCycle = _v(com.billingCycle || 'Annual');
+    var bf = billingFrequency(com.billingCycle);
+    fields.BillingCycle = bf.label;
+    var inst = function (annual) { return bf.periods > 1 ? ' (' + m(Math.round(annual / bf.periods * 100) / 100) + ' ' + bf.per + ')' : ''; };
     fields.PaymentMethod = _v(com.paymentMethod || 'Bank Transfer');
     fields.PONumber = _v(com.poNumber || 'Not applicable');
     fields.MsaRef = msaRef;
@@ -973,9 +975,9 @@ function buildDocData(docType, master, deal, quote, ctx) {
       product: 'OptCulture ' + op.package + ' Plan – platform licence',
       scope: op.sites + (op.sites === 1 ? ' site (' : ' sites (') + quote.stores + (quote.stores === 1 ? ' store' : ' stores') + (quote.ecomSites ? ' + ' + quote.ecomSites + ' e-commerce' : '') + ') @ ' + m(op.finalPricePerSite) + ' / site / month',
       billing: fields.BillingCycle + ', in advance',
-      amount: m(op.licenceAnnual) + ' / year'
+      amount: m(op.licenceAnnual) + ' / year' + inst(op.licenceAnnual)
     }].concat(op.addOns.map(function (a) {
-      return { product: a.label, scope: 'Add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' };
+      return { product: a.label, scope: 'Add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' + inst(a.total * 12) };
     }));
 
     lists.UsageLines = [{
@@ -1000,11 +1002,11 @@ function buildDocData(docType, master, deal, quote, ctx) {
         product: 'Additional licences – OptCulture ' + op.package + ' Plan',
         scope: tq.addedSites + (tq.addedSites === 1 ? ' site (' : ' sites (') + (tq.addStores ? tq.addStores + (tq.addStores === 1 ? ' store' : ' stores') : '') +
           (tq.addStores && tq.addEcomSites ? ' + ' : '') + (tq.addEcomSites ? tq.addEcomSites + ' e-commerce' : '') + ') @ ' + m(op.finalPricePerSite) + ' / site / month',
-        billing: fields.BillingCycle + ', in advance', amount: m(op.licenceAnnual) + ' / year'
+        billing: fields.BillingCycle + ', in advance', amount: m(op.licenceAnnual) + ' / year' + inst(op.licenceAnnual)
       }] : []).concat(op.addOns.map(function (a) {
-        return { product: a.label, scope: 'New add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' };
+        return { product: a.label, scope: 'New add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' + inst(a.total * 12) };
       })).concat(tq.comms.map(function (c) {
-        return { product: 'Platform messaging – up to ' + Number(c.messages).toLocaleString('en-US') + ' / month', scope: 'Communication pack', billing: fields.BillingCycle + ', in advance', amount: m(c.total * 12) + ' / year' };
+        return { product: 'Platform messaging – up to ' + Number(c.messages).toLocaleString('en-US') + ' / month', scope: 'Communication pack', billing: fields.BillingCycle + ', in advance', amount: m(c.total * 12) + ' / year' + inst(c.total * 12) };
       }));
       lists.OneTimeLines = op.oneTime.concat(quote.optionalOneTime).map(function (l) {
         var credits = /^WA_/.test(l.id);
@@ -1064,6 +1066,16 @@ function checkTemplateTokens(text, data) {
     if (!ok && unknown.indexOf(t) === -1) unknown.push(t);
   });
   return unknown;
+}
+
+/** Payment terms / billing frequency on the Order Form (decision 2026-12-19). Old deals saved "Annual" read as Annually. */
+var BILLING_FREQUENCIES = ['Monthly', 'Quarterly', 'Half-yearly', 'Annually'];
+function billingFrequency(v) {
+  var t = String(v || '').trim().toLowerCase();
+  if (/^month/.test(t)) return { label: 'Monthly', periods: 12, per: 'per month' };
+  if (/^quarter/.test(t)) return { label: 'Quarterly', periods: 4, per: 'per quarter' };
+  if (/^half|semi/.test(t)) return { label: 'Half-yearly', periods: 2, per: 'per half-year' };
+  return { label: 'Annually', periods: 1, per: 'per year' };
 }
 
 // ===================== DealLogic.js =====================
@@ -1218,11 +1230,14 @@ function selectedDocs(deal) {
 }
 
 /** Full check of a deal: quote, blocking errors, missing fields per selected document, approval need. */
-function evaluateDeal(master, deal) {
+function evaluateDeal(master, deal, ownerEmail) {
   var errors = [];
   var c = deal.client || {}, com = deal.commercial || {};
   if (!c.legalName) errors.push('Client legal name is required');
   if (!c.country) errors.push('Country is required');
+  var web = String(c.website || '').trim();
+  if (!web) errors.push('Client website is required (no website? enter dummy.com)');
+  else if (!/^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(web)) errors.push('Client website must be a web address like clientbrand.com (no website? enter dummy.com)');
   var docs = selectedDocs(deal);
   if (!docs.length) errors.push('Select at least one document');
   if (deal.entityId && !(master.Entities || []).some(function (e) { return e.entity_id === deal.entityId; })) errors.push('Unknown contracting entity');
@@ -1244,7 +1259,7 @@ function evaluateDeal(master, deal) {
   var missing = {};
   docs.forEach(function (t) { var mm = missingForDoc(t, deal); if (mm.length) missing[t] = mm; });
 
-  return {
+  return withApprovalRoute({
     ok: errors.length === 0,
     errors: errors,
     quote: quote.ok ? quote : null,
@@ -1258,7 +1273,87 @@ function evaluateDeal(master, deal) {
       reference: null, proposed: null, unit: '', diffPct: null, note: '', text: msaExceptions(deal) }] : []) : [],
     changesSinceProposal: quote.ok ? changesSinceProposal(master, deal.proposalBaseline, deal, quote) : [],
     contract: deal.stage === 'CONTRACT' || deal.stage === 'MSA' ? { mode: contractMode(deal), msa: existingMsa(deal), stage: deal.stage } : null
-  };
+  }, master.Users, ownerEmail);
+}
+
+/**
+ * Who approves (decision 2026-12-19). Every limit is a % discount from the STANDARD price (never stacked):
+ * the biggest single discount on the deal decides. Within the owner's own limit → no approval (logged);
+ * otherwise the first manager up the reporting line whose limit covers it; otherwise the Superadmin (Amith).
+ * Lines with no standard price (WhatsApp credits), below-floor messaging and MSA §7 text always go to the Superadmin.
+ */
+function approvalRoute(users, ownerEmail, items) {
+  var by = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = u; });
+  var maxDisc = 0, superOnly = [];
+  (items || []).forEach(function (it) {
+    if (it.text || it.diffPct === null || it.diffPct === undefined || /below floor/i.test(it.note || '')) superOnly.push(it.item);
+    else maxDisc = Math.max(maxDisc, Math.round(-Number(it.diffPct) * 10000) / 10000);
+  });
+  var owner = by[String(ownerEmail || '').toLowerCase()];
+  var sa = (users || []).filter(function (u) { return u.role === 'Superadmin' && isTrue(u.active); })[0] || {};
+  var res = { maxDiscountPct: maxDisc, ownerLimitPct: owner ? discountLimit(owner) : 0, superadminOnly: superOnly };
+  var toSuper = function () { return Object.assign(res, { level: 'SUPERADMIN', approverEmail: String(sa.email || '').toLowerCase(), approverName: sa.name || 'Amith' }); };
+  if (!(items || []).length) return Object.assign(res, { level: 'NONE' });
+  if (superOnly.length || !owner || owner.role === 'Superadmin') return toSuper();
+  if (maxDisc <= res.ownerLimitPct + 1e-9) return Object.assign(res, { level: 'SELF', approverEmail: String(owner.email).toLowerCase(), approverName: owner.name || owner.email });
+  var cur = String(owner.manager_email || '').toLowerCase(), seen = {};
+  while (cur && by[cur] && !seen[cur]) {
+    seen[cur] = true;
+    var m = by[cur];
+    if (m.role === 'Superadmin') break;
+    if (isTrue(m.active) && maxDisc <= discountLimit(m) + 1e-9) return Object.assign(res, { level: 'MANAGER', approverEmail: cur, approverName: m.name || cur, approverLimitPct: discountLimit(m) });
+    cur = String(m.manager_email || '').toLowerCase();
+  }
+  return toSuper();
+}
+
+/** May this user decide this pending approval? Superadmin: any. Manager: only those routed to them. */
+function canDecideApproval(user, a) {
+  if (!user || !user.ok) return false;
+  if (user.role === 'Superadmin') return true;
+  return user.role === 'Manager' && a.level === 'MANAGER' && String(a.approver_email || '').toLowerCase() === String(user.email).toLowerCase();
+}
+
+/** A user's own discount limit as a fraction (Users.discount_limit is entered as a percentage, e.g. 10). */
+function discountLimit(u) {
+  var v = Number(u && u.discount_limit);
+  if (!(v > 0)) return 0;
+  return Math.min(v > 1 ? v / 100 : v, 1);
+}
+
+/**
+ * The owner's approval ladder for the live badges while typing a price: own limit, managers up the line, then Amith.
+ * [{level, name, email, pct}] – pct as a fraction; the first step whose pct covers a discount approves it.
+ */
+function approvalLadder(users, ownerEmail) {
+  var by = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = u; });
+  var owner = by[String(ownerEmail || '').toLowerCase()];
+  var sa = (users || []).filter(function (u) { return u.role === 'Superadmin' && isTrue(u.active); })[0] || {};
+  if (!owner) return [];
+  if (owner.role === 'Superadmin') return [{ level: 'SUPERADMIN', name: owner.name || 'Amith', email: String(owner.email).toLowerCase(), pct: 1, self: true }];
+  var out = [{ level: 'SELF', name: owner.name || owner.email, email: String(owner.email).toLowerCase(), pct: discountLimit(owner) }];
+  var cur = String(owner.manager_email || '').toLowerCase(), seen = {};
+  while (cur && by[cur] && !seen[cur]) {
+    seen[cur] = true;
+    var m = by[cur];
+    if (m.role === 'Superadmin') break;
+    if (isTrue(m.active)) out.push({ level: 'MANAGER', name: m.name || cur, email: cur, pct: discountLimit(m) });
+    cur = String(m.manager_email || '').toLowerCase();
+  }
+  out.push({ level: 'SUPERADMIN', name: sa.name || 'Amith', email: String(sa.email || '').toLowerCase(), pct: 1 });
+  return out;
+}
+
+/** Apply the route to an evaluation (only when the deal owner is known). */
+function withApprovalRoute(ev, users, ownerEmail) {
+  if (!ownerEmail || !users) return ev;
+  ev.approvalLadder = approvalLadder(users, ownerEmail);
+  if (!ev.needsApproval) { ev.approval = { level: 'NONE' }; return ev; }
+  ev.approval = approvalRoute(users, ownerEmail, ev.approvalItems);
+  if (ev.approval.level === 'SELF') ev.needsApproval = false;   // within the owner's own limit: no approval, but logged
+  return ev;
 }
 
 /** May this user see / edit a deal owned by ownerEmail? Superadmin: all. Owner: yes. Manager: own team. */
@@ -1294,7 +1389,7 @@ function dealRecord(deal, evaluation, userEmail, nowIso, existing) {
     input_json: JSON.stringify(deal),
     quote_json: evaluation.quote ? JSON.stringify(evaluation.quote) : '',
     needs_approval: !!evaluation.needsApproval,
-    approval_status: !evaluation.needsApproval ? 'Not required'
+    approval_status: !evaluation.needsApproval ? ((evaluation.approval || {}).level === 'SELF' ? 'Within own limit' : 'Not required')
       : (existing && (existing.approval_status === 'Approved' || existing.approval_status === 'Pending') && existing.quote_json === JSON.stringify(evaluation.quote) &&
           _exceptionsOf(existing) === String(evaluation.msaExceptions || ''))
         ? existing.approval_status : 'Required',
@@ -1396,7 +1491,7 @@ function dashboardStats(summaries, users, now, opts) {
     map[key].count++; map[key].valueUsd += sm.valueUsd || 0;
   }
   var f = { draft: 0, sent: 0, msa: 0, won: 0, lost: 0 };
-  var mini = function (sm) { return { dealId: sm.dealId, clientName: sm.clientName, valueUsd: sm.valueUsd, status: sm.status, owner: nameOf[String(sm.createdBy).toLowerCase()] || sm.createdBy }; };
+  var mini = function (sm) { return { dealId: sm.dealId, clientName: sm.clientName, valueUsd: sm.valueUsd, status: sm.status, owner: nameOf[String(sm.createdBy).toLowerCase()] || sm.createdBy, approver: sm.approverName || '' }; };
   summaries.forEach(function (sm) {
     var open = sm.status !== 'Won' && sm.status !== 'Lost';
     if (open) s.pipelineUsd += sm.valueUsd || 0;
@@ -1420,6 +1515,25 @@ function dashboardStats(summaries, users, now, opts) {
     if (stage === 'MSA' && ['Order Form accepted', 'MSA generated', 'Pending approval', 'Rejected'].indexOf(sm.status) !== -1) s.actions.withLegal.push(mini(sm));
     if (sm.status === 'Rejected') s.actions.rejected.push(mini(sm));
   });
+  // Exceptions (any discount from the standard price) versus what is live (Won) – decision 2026-12-19
+  var EXC = [['SELF', 'Within own limit (no approval)'], ['REQUIRED', 'Not yet sent for approval'], ['MANAGER', 'Waiting – reporting manager'], ['SUPERADMIN', 'Waiting – Amith'],
+    ['APPROVED', 'Approved'], ['REJECTED', 'Rejected']];
+  var eb = {};
+  EXC.forEach(function (x) { eb[x[0]] = { key: x[0], label: x[1], count: 0, valueUsd: 0, deals: [] }; });
+  s.live = { count: 0, valueUsd: 0, withException: 0, withExceptionUsd: 0 };
+  summaries.forEach(function (sm) {
+    var st = sm.approvalStatus, k = st === 'Within own limit' ? 'SELF' : st === 'Required' ? 'REQUIRED' : st === 'Pending' ? (sm.approvalLevel === 'MANAGER' ? 'MANAGER' : 'SUPERADMIN')
+      : st === 'Approved' ? 'APPROVED' : st === 'Rejected' ? 'REJECTED' : '';
+    if (sm.status === 'Won') {
+      s.live.count++; s.live.valueUsd += sm.valueUsd || 0;
+      if (k) { s.live.withException++; s.live.withExceptionUsd += sm.valueUsd || 0; }
+    }
+    if (!k || sm.status === 'Lost') return;
+    eb[k].count++; eb[k].valueUsd += sm.valueUsd || 0;
+    if (eb[k].deals.length < 8) eb[k].deals.push(Object.assign(mini(sm), { discountPct: sm.specialDiscountPct || 0, approver: sm.approverName || '' }));
+  });
+  s.exceptions = EXC.map(function (x) { return eb[x[0]]; });
+
   // partner performance (Superadmin only: opts.partners is passed for Superadmin)
   if (opts.partners) {
     var pName = {};
@@ -1535,15 +1649,18 @@ function assertCellSizes(rec) {
  * Clients are removed only when no remaining deal uses them.
  * Returns { rows: { tab: [rowNumbers desc] }, fileIds: [...], dealIds: [...], clientIds: [...] }.
  */
-function planDealDeletion(dealIds, records) {
+function planDealDeletion(dealIds, records, clientIds) {
   var ids = {}; (dealIds || []).forEach(function (d) { ids[d] = true; });
+  // Clients clean-up: every deal of the chosen clients goes too, and the client rows are removed even with no deals
+  var forced = {}; (clientIds || []).forEach(function (c) { forced[c] = true; });
+  (records.Deals || []).forEach(function (r) { if (r.client_id && forced[r.client_id]) ids[r.deal_id] = true; });
   var deals = (records.Deals || []).filter(function (r) { return ids[r.deal_id]; });
   var docs = (records.Documents || []).filter(function (r) { return ids[r.deal_id]; });
   var appr = (records.Approvals || []).filter(function (r) { return ids[r.deal_id]; });
   var gone = {}; deals.forEach(function (r) { if (r.client_id) gone[r.client_id] = true; });
   var stillUsed = {};
   (records.Deals || []).forEach(function (r) { if (!ids[r.deal_id] && r.client_id) stillUsed[r.client_id] = true; });
-  var clients = (records.Clients || []).filter(function (c) { return gone[c.client_id] && !stillUsed[c.client_id]; });
+  var clients = (records.Clients || []).filter(function (c) { return forced[c.client_id] || (gone[c.client_id] && !stillUsed[c.client_id]); });
   var desc = function (list) { return list.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; }); };
   var files = [];
   docs.forEach(function (d) { [d.doc_file_id, d.pdf_file_id].forEach(function (f) { if (f && files.indexOf(String(f)) === -1) files.push(String(f)); }); });
@@ -1737,7 +1854,7 @@ function generationEmails(deal, results, mode) {
 }
 
 /** Email to the approver: only what needs approval, item by item (structured), plus rep note and a link. */
-function approvalEmailBody(deal, ev, user, url) {
+function approvalEmailBody(deal, ev, user, url, route) {
   var c = deal.client || {}, cur = (deal.commercial || {}).currency || '';
   var what = deal.dealType === 'TOPUP' ? 'Top-up Order Form' : deal.stage === 'MSA' ? 'Master Services Agreement' : 'Order Form';
   var lines = (ev.approvalItems || []).map(function (it) {
@@ -1748,13 +1865,38 @@ function approvalEmailBody(deal, ev, user, url) {
   });
   return 'Approval requested by ' + user.name + ' (' + user.email + ')\n\n' +
     'Client: ' + c.legalName + ' (' + c.country + ')\nDeal: ' + deal.dealId + ' v' + deal.version + ' – ' + what + '\n\n' +
+    (route && route.level === 'MANAGER' ? 'Largest discount ' + (Math.round(route.maxDiscountPct * 1000) / 10) + '% from the standard price – within your approval limit of ' + (Math.round((route.approverLimitPct || 0) * 1000) / 10) + '%. As reporting manager you can approve it.\n\n' : '') +
     'NEEDS YOUR APPROVAL (' + lines.length + '):\n' + lines.join('\n') +
     (deal.approvalNote ? '\n\nRep note: ' + deal.approvalNote : '') +
     '\n\nEverything else in the documents is standard. Review and approve in the app (Approvals): ' + url + '\n\n— OptCulture Sales Docs';
 }
 
-/** Tables up to this many rows are kept on one page; longer ones repeat their header row on the next page. */
-var KEEP_TABLE_MAX_ROWS = 22;
+/**
+ * Page layout rules (decision 2026-12-19 – fewer blank gaps):
+ *  1. Only the first {{PAGEBREAK}} (after the cover) makes a new page; sections otherwise follow on.
+ *  2. A heading always stays with what follows it (keep-with-next; short tables carry their heading with them).
+ *  3. Short tables (up to KEEP_TABLE_MAX_ROWS rows ≈ a third of a page) never split – they move whole.
+ *  4. Longer tables may continue on the next page with the header row repeated; no row is split.
+ *  5. A paragraph or numbered point never splits across pages (keep lines together).
+ */
+var KEEP_TABLE_MAX_ROWS = 12;
+var MAX_PAGEBREAKS = 1;
+
+/** Docs API requests for rules 2 and 5 on top-level paragraphs (pure – tested in Node). */
+function paragraphPagingRequests(doc) {
+  var content = (doc.body || ((doc.tabs || [])[0] || {}).documentTab && doc.tabs[0].documentTab.body || {}).content || [];
+  var reqs = [];
+  content.forEach(function (el, i) {
+    var p = el.paragraph;
+    if (!p || el.endIndex - el.startIndex <= 1) return;   // skip empty paragraphs
+    var heading = /^(HEADING_|TITLE|SUBTITLE)/.test((p.paragraphStyle || {}).namedStyleType || '');
+    var next = content[i + 1];
+    var style = { keepLinesTogether: true }, fields = 'keepLinesTogether';
+    if (heading && next) { style.keepWithNext = true; fields += ',keepWithNext'; }
+    reqs.push({ updateParagraphStyle: { range: { startIndex: el.startIndex, endIndex: el.endIndex }, paragraphStyle: style, fields: fields } });
+  });
+  return reqs;
+}
 
 /**
  * Docs API requests that stop tables breaking across pages (pure – tested in Node).
@@ -1790,7 +1932,7 @@ function tablePagingRequests(doc, maxRows) {
 
 /** Tabs the Superadmin may edit in the app, with column types and the key column. */
 var ADMIN_TABS = {
-  Users: { key: 'email', bool: ['active'], numeric: [] },
+  Users: { key: 'email', bool: ['active'], numeric: ['discount_limit'] },
   Entities: { key: 'entity_id', bool: ['active'], numeric: [] },
   Countries: { key: 'country', bool: [], numeric: [] },
   Markets: { key: 'market', bool: [], numeric: ['discount'] },
@@ -1874,6 +2016,7 @@ function userRowErrors(row, users, opts) {
   if (mgr && mgr === email) e.push('A user cannot report to themselves');
   if (row.role === 'Rep' && !mgr) e.push('Please choose the reporting manager for this Rep');
   if (mgr && users && !managerOptions(users).some(function (m) { return m.email === mgr; })) e.push('Reporting manager must be an active Manager or Superadmin');
+  if (row.discount_limit !== undefined && row.discount_limit !== '' && !(Number(row.discount_limit) >= 0 && Number(row.discount_limit) <= 100)) e.push('Discount limit must be a percentage between 0 and 100 (e.g. 10)');
   if (mgr && users && reportsTo(users, mgr, email)) e.push('Circular reporting: ' + mgr + ' already reports to ' + email);
   if (users && !opts.request) {
     var others = users.filter(function (u) { return String(u.email).toLowerCase() !== email && u.role === 'Superadmin' && isTrue(u.active); });
@@ -1892,6 +2035,15 @@ function reportsTo(users, email, managerEmail) {
     seen[cur] = true; cur = by[cur];
   }
   return false;
+}
+
+/** Everyone above a user in the reporting line (direct manager first), stopping at loops. Used to share PDFs with the whole line. */
+function managersAbove(users, email) {
+  var by = {}, out = [], seen = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = String(u.manager_email || '').toLowerCase(); });
+  var cur = by[String(email || '').toLowerCase()];
+  while (cur && !seen[cur]) { seen[cur] = true; out.push(cur); cur = by[cur]; }
+  return out;
 }
 
 /** A manager's whole team: everyone reporting to them directly or through other managers (not the manager). */
@@ -2412,7 +2564,7 @@ function apiEvaluateDeal(deal) {
   var m = withSnapshot(getMaster_(), snap);
   applyCountryDefaults(m, deal);
   attachClientMsa_(deal);
-  return { deal: deal, evaluation: evaluateDeal(m, deal) };
+  return { deal: deal, evaluation: evaluateDeal(m, deal, stored && canAccessDeal(user, stored.created_by, getMaster_().Users) ? stored.created_by : user.email) };
 }
 
 /** Save (create or update) a draft. Returns the saved deal and its evaluation. */
@@ -2430,7 +2582,7 @@ function apiSaveDeal(deal) {
     if (!deal.dealId) { try { deal.dealId = nextDocNo_('DEAL', true); } catch (e) { deal.dealId = newId_('D'); } }  // short id D-yyyymm-0001 (falls back if Numbering has no DEAL row)
     deal.clientId = upsertClient_(deal, user.email) || deal.clientId || '';
     attachClientMsa_(deal);
-    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal);
+    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal, existing ? existing.created_by : user.email);
     var rec = dealRecord(deal, ev, user.email, new Date().toISOString(), existing);
     assertCellSizes(rec);
     writeRecord_('Deals', rec, existing ? existing._row : null);
@@ -2458,7 +2610,7 @@ function apiGetDeal(dealId) {
   var deal = attachClientMsa_(migrateProposalDeal(stored));
   deal.status = stored.stage && stored.stage !== 'PROPOSAL' ? rec.status : deal.status;  // old proposal deals open as Order Form drafts
   audit_('DEAL_VIEWED', {}, dealId);
-  return { deal: deal, evaluation: evaluateDeal(withSnapshot(getMaster_(), deal.pricingSnapshot), deal), summary: dealSummary(rec) };
+  return { deal: deal, evaluation: evaluateDeal(withSnapshot(getMaster_(), deal.pricingSnapshot), deal, rec.created_by), summary: dealSummary(rec) };
 }
 
 function apiCloneDeal(dealId) {
@@ -2482,7 +2634,7 @@ function apiConvertToContract(dealId) {
     var stored = JSON.parse(rec.input_json);
     if (!canConvertToContract(stored, rec.status)) throw new Error('Generate the proposal first (status must be "Proposal generated" or "Sent").');
     var deal = attachClientMsa_(convertToContract(stored, evaluateDeal(withSnapshot(m, stored.pricingSnapshot), stored).quote));
-    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal);
+    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal, rec.created_by);
     var newRec = dealRecord(deal, ev, user.email, new Date().toISOString(), rec);
     newRec.status = deal.status;
     writeRecord_('Deals', newRec, rec._row);
@@ -2502,12 +2654,35 @@ function apiDeleteDeals(dealIds, confirmText) {
   var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
   if (confirmText !== 'DELETE') throw new Error('Type DELETE to confirm.');
   if (!dealIds || !dealIds.length) throw new Error('Select at least one deal.');
+  return deleteDealsAndClients_(dealIds, [], user, 'DEALS_DELETED');
+}
+
+/** Superadmin clean-up of clients: the client records, all their deals, approvals and documents (decision 2026-12-19). */
+function apiDeleteClients(clientIds, confirmText) {
+  var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  if (confirmText !== 'DELETE') throw new Error('Type DELETE to confirm.');
+  if (!clientIds || !clientIds.length) throw new Error('Select at least one client.');
+  return deleteDealsAndClients_([], clientIds, user, 'CLIENTS_DELETED');
+}
+
+/** Superadmin: all clients with their deal count (for the clean-up list). */
+function apiListClientsForCleanup() {
+  requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  var counts = {};
+  readRecords_('Deals').forEach(function (r) { if (r.client_id) counts[r.client_id] = (counts[r.client_id] || 0) + 1; });
+  return readRecords_('Clients').map(function (c) {
+    return { clientId: c.client_id, legalName: c.legal_name, country: c.country, owner: c.owner_email, deals: counts[c.client_id] || 0, msaNo: c.msa_no || '',
+      createdAt: c.created_at instanceof Date ? c.created_at.toISOString() : String(c.created_at || '') };
+  });
+}
+
+function deleteDealsAndClients_(dealIds, clientIds, user, action) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     var records = {};
     ['Deals', 'Documents', 'Approvals', 'Clients'].forEach(function (t) { records[t] = readRecords_(t); });
-    var plan = planDealDeletion(dealIds, records);
+    var plan = planDealDeletion(dealIds, records, clientIds);
     var protectedIds = {};
     ['ROOT_FOLDER_ID', 'FOLDER_PROPOSALS', 'FOLDER_ORDER_FORMS', 'FOLDER_LEGAL', 'FOLDER_TEMPLATES', 'FOLDER_ARCHIVE'].forEach(function (k) { var v = getProp_(k); if (v) protectedIds[v] = true; });
     var folders = {}, trashed = 0, failed = [];
@@ -2534,7 +2709,7 @@ function apiDeleteDeals(dealIds, confirmText) {
         else sh.deleteRow(r);
       });
     });
-    audit_('DEALS_DELETED', { deals: plan.dealIds, clients: plan.clientIds, files: trashed, folders: foldersRemoved, failedFiles: failed, by: user.email }, plan.dealIds.join(','));
+    audit_(action, { deals: plan.dealIds, clients: plan.clientIds, files: trashed, folders: foldersRemoved, failedFiles: failed, by: user.email }, plan.dealIds.join(',').slice(0, 1000));
     return { deals: plan.dealIds.length, clients: plan.clientIds.length, files: trashed, folders: foldersRemoved, failedFiles: failed.length };
   } finally {
     lock.releaseLock();
@@ -2555,7 +2730,7 @@ function apiCreateTopUp(parentDealId) {
     var deal = makeTopUp(parent, evaluateDeal(withSnapshot(m, parent.pricingSnapshot), parent).quote);
     try { deal.dealId = nextDocNo_('DEAL', true); } catch (e) { deal.dealId = newId_('D'); }
     attachClientMsa_(deal);
-    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal);
+    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal, user.email);
     var newRec = dealRecord(deal, ev, user.email, new Date().toISOString(), null);
     newRec.status = deal.status;
     writeRecord_('Deals', newRec, null);
@@ -2892,6 +3067,12 @@ function frameShortTables_(body) {
       var first = cell.getChild(0).asParagraph();
       first.setSpacingBefore(0).setSpacingAfter(0).setLineSpacing(1);
       first.editAsText().setFontSize(1);
+      // keep the section heading right above the table with it (no heading stranded at the bottom of a page)
+      var prev = idx > 0 ? body.getChild(idx - 1) : null;
+      if (prev && prev.getType() === DocumentApp.ElementType.PARAGRAPH && prev.asParagraph().getHeading() !== DocumentApp.ParagraphHeading.NORMAL && prev.asParagraph().getText().trim()) {
+        cell.insertParagraph(0, prev.asParagraph().copy());
+        prev.removeFromParent();
+      }
       cell.appendTable(t.copy());
       var after = cell.getChild(cell.getNumChildren() - 1);  // Docs keeps an empty paragraph after a nested table
       if (after.getType() === DocumentApp.ElementType.PARAGRAPH) { after.asParagraph().setSpacingBefore(0).setSpacingAfter(0); after.asParagraph().editAsText().setFontSize(1); }
@@ -2904,7 +3085,8 @@ function frameShortTables_(body) {
 function keepTablesOnOnePage_(docId) {
   try {
     if (typeof Docs === 'undefined') return;
-    var reqs = tablePagingRequests(Docs.Documents.get(docId));
+    var json = Docs.Documents.get(docId);
+    var reqs = tablePagingRequests(json).concat(paragraphPagingRequests(json));
     if (reqs.length) Docs.Documents.batchUpdate({ requests: reqs }, docId);
   } catch (e) { console.warn('keepTablesOnOnePage_: ' + e); }
 }
@@ -2994,16 +3176,16 @@ function applyRtl_(container) {
   }
 }
 
-/** A paragraph containing only {{PAGEBREAK}} becomes a page break. */
+/** A paragraph containing only {{PAGEBREAK}} becomes a page break – only the first MAX_PAGEBREAKS (the cover); later ones are dropped. */
 function applyPageBreaks_(body) {
-  var f, guard = 0;
+  var f, guard = 0, done = 0;
   while ((f = body.findText('\\{\\{PAGEBREAK\\}\\}')) && guard++ < 50) {
     var par = f.getElement().getParent();
     while (par.getType() !== DocumentApp.ElementType.PARAGRAPH) par = par.getParent();
     if (par.getParent().getType() !== DocumentApp.ElementType.BODY_SECTION) { replaceLiteral_(par, '{{PAGEBREAK}}', ''); continue; }
     var idx = body.getChildIndex(par);
-    body.insertPageBreak(idx);
-    _removeChild(body, idx + 1);
+    if (done < MAX_PAGEBREAKS) { body.insertPageBreak(idx); _removeChild(body, idx + 1); done++; }
+    else _removeChild(body, idx);
   }
 }
 
@@ -3087,7 +3269,7 @@ function generateForDeal_(dealId, user) {
   var deal = migrateProposalDeal(JSON.parse(rec.input_json));
   var pm = withSnapshot(m, deal.pricingSnapshot);
   applyCountryDefaults(pm, deal);
-  var ev = evaluateDeal(pm, deal);
+  var ev = evaluateDeal(pm, deal, rec.created_by);
   var plan = planGeneration(deal, ev, rec.approval_status);
   if (!plan.ok) throw new Error(plan.reason);
 
@@ -3097,7 +3279,7 @@ function generateForDeal_(dealId, user) {
 
   var owner = rec.created_by;
   var ownerUser = (m.Users || []).filter(function (u) { return String(u.email).toLowerCase() === String(owner).toLowerCase(); })[0] || {};
-  var shareWith = [owner, ownerUser.manager_email].filter(Boolean);
+  var shareWith = [owner].concat(managersAbove(m.Users, owner)).filter(Boolean);  // owner + every manager up the line (whole-team view)
   var ownerProfile = { name: ownerUser.name || user.name, email: owner, phone: ownerUser.phone || '' };
 
   archivePreviousVersions_(dealId, deal.version, plan.docTypes);
@@ -3127,14 +3309,23 @@ function generateForDeal_(dealId, user) {
   deal.status = plan.status;
   deal.lastGeneratedAt = new Date().toISOString();
   var approval = rec.approval_status;
+  var route = ev.approval || { level: 'SUPERADMIN' };
   if (plan.mode === 'DRAFT' && approval !== 'Pending') {
     appendRecord_('Approvals', { approval_id: newId_('A'), deal_id: dealId, version: deal.version, requested_by: user.email, requested_at: new Date(),
-      reasons: ev.approvalReasons.join(' | '), decision: '', decided_by: '', decided_at: '', comment: '' });
+      reasons: ev.approvalReasons.join(' | '), decision: '', decided_by: '', decided_at: '', comment: '',
+      level: route.level, approver_email: route.approverEmail || '', max_discount: route.maxDiscountPct || 0 });
     approval = 'Pending';
-    notifyApprovers_(deal, ev, user);
+    if (String(route.approverEmail || '') !== String(user.email).toLowerCase()) notifyApprovers_(deal, ev, user, route);
+  }
+  if (route.level === 'SELF' && !selfApprovalLogged_(dealId, deal.version)) {
+    // within the owner's own discount limit: no approval needed, but the exception is logged (decision 2026-12-19)
+    appendRecord_('Approvals', { approval_id: newId_('A'), deal_id: dealId, version: deal.version, requested_by: user.email, requested_at: new Date(),
+      reasons: ev.approvalReasons.join(' | '), decision: 'Within own limit', decided_by: rec.created_by, decided_at: new Date(),
+      comment: 'Max discount ' + pctText_(route.maxDiscountPct) + ' within own limit ' + pctText_(route.ownerLimitPct), level: 'SELF',
+      approver_email: route.approverEmail || '', max_discount: route.maxDiscountPct || 0 });
   }
   var newRec = dealRecord(deal, ev, user.email, new Date().toISOString(), rec);
-  newRec.approval_status = ev.needsApproval ? approval : 'Not required';
+  newRec.approval_status = ev.needsApproval ? approval : (route.level === 'SELF' ? 'Within own limit' : 'Not required');
   writeRecord_('Deals', newRec, rec._row);
   audit_('DOCS_GENERATED', { mode: plan.mode, docs: results.map(function (r) { return r.docNo + (r.error ? ' ERROR' : ''); }) }, dealId);
 
@@ -3181,16 +3372,21 @@ function apiDealDocuments(dealId) {
   }).sort(function (a, b) { return b.version - a.version; }), user);
 }
 
-/** Email every Superadmin that a deal is waiting for approval. */
-function notifyApprovers_(deal, ev, user) {
-  var to = (getMaster_().Users || []).filter(function (u) { return u.role === CONFIG.ROLES.SUPERADMIN && isTrue(u.active); }).map(function (u) { return u.email; });
+/** Email the approver (reporting manager or Superadmin) that a deal is waiting for approval. */
+function notifyApprovers_(deal, ev, user, route) {
+  var to = route && route.level === 'MANAGER' && route.approverEmail ? [route.approverEmail] : superadminEmails_();
   if (!to.length) return;
   var url = '';
   try { url = ScriptApp.getService().getUrl(); } catch (e) { /* not deployed */ }
-  var body = approvalEmailBody(deal, ev, user, url);
+  var body = approvalEmailBody(deal, ev, user, url, route);
   try { MailApp.sendEmail({ to: to.join(','), subject: 'Approval needed – ' + ((deal.client || {}).shortName || (deal.client || {}).legalName), body: body, name: CONFIG.APP_NAME }); }
   catch (e) { console.warn('approval email failed: ' + e); }
 }
+
+function selfApprovalLogged_(dealId, version) {
+  return readRecords_('Approvals').some(function (a) { return a.deal_id === dealId && Number(a.version) === Number(version) && a.level === 'SELF'; });
+}
+function pctText_(f) { return (Math.round(Number(f || 0) * 1000) / 10) + '%'; }
 
 /** Language for one document: the deal's language if an active template exists for it, otherwise English. */
 function docLanguage_(deal, docType, master) {
@@ -3706,17 +3902,19 @@ function acceptPageHtml(mode, opts) {
  */
 
 function apiListApprovals() {
-  requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  var me = requireUser_([CONFIG.ROLES.SUPERADMIN, CONFIG.ROLES.MANAGER]);
   var users = getMaster_().Users;
+  var nameOf = function (e) { var u = (users || []).filter(function (x) { return String(x.email).toLowerCase() === String(e || '').toLowerCase(); })[0]; return u ? u.name : (e || 'Amith'); };
   var deals = {};
   readRecords_('Deals').forEach(function (r) { deals[r.deal_id] = r; });
-  return readRecords_('Approvals').filter(function (a) { return !a.decision; }).map(function (a) {
+  return readRecords_('Approvals').filter(function (a) { return !a.decision && canDecideApproval(me, a); }).map(function (a) {
     var rec = deals[a.deal_id];
-    if (!rec) return null;
+    if (!rec || !canAccessDeal(me, rec.created_by, users) && me.role !== CONFIG.ROLES.SUPERADMIN) return null;
     var d = JSON.parse(rec.input_json), q = rec.quote_json ? JSON.parse(rec.quote_json) : null;
     var owner = (users || []).filter(function (u) { return String(u.email).toLowerCase() === String(rec.created_by).toLowerCase(); })[0] || {};
     return {
-      approvalId: a.approval_id, dealId: a.deal_id, version: Number(a.version), requestedAt: a.requested_at instanceof Date ? a.requested_at.toISOString() : String(a.requested_at),
+      approvalId: a.approval_id, dealId: a.deal_id, level: a.level || 'SUPERADMIN', approverName: a.level === 'MANAGER' ? nameOf(a.approver_email) : 'Amith',
+      maxDiscountPct: Number(a.max_discount || 0), version: Number(a.version), requestedAt: a.requested_at instanceof Date ? a.requested_at.toISOString() : String(a.requested_at),
       requestedBy: owner.name || rec.created_by, reasons: String(a.reasons || '').split(' | '), note: d.approvalNote || '',
       items: approvalItemsFor_(d), what: d.dealType === 'TOPUP' ? 'Top-up Order Form (of ' + ((d.topupOf || {}).dealId || '') + ')' :
         (d.stage === 'MSA' ? 'Master Services Agreement (§7 exceptions)' : d.stage === 'CONTRACT' ? 'Order Form' : 'Order Form'),
@@ -3737,7 +3935,7 @@ function approvalItemsFor_(deal) {
 
 /** Approve or reject. Approve → final documents are generated automatically. */
 function apiDecideApproval(approvalId, decision, comment) {
-  var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  var user = requireUser_([CONFIG.ROLES.SUPERADMIN, CONFIG.ROLES.MANAGER]);
   if (['Approved', 'Rejected'].indexOf(decision) === -1) throw new Error('Decision must be Approved or Rejected');
   if (decision === 'Rejected' && !String(comment || '').trim()) throw new Error('Please add a comment explaining the rejection.');
   var lock = LockService.getScriptLock();
@@ -3746,6 +3944,7 @@ function apiDecideApproval(approvalId, decision, comment) {
   try {
     a = readRecords_('Approvals').filter(function (x) { return x.approval_id === approvalId; })[0];
     if (!a || a.decision) throw new Error('Approval not found or already decided.');
+    if (!canDecideApproval(user, a)) throw new Error('This approval is not yours to decide.');
     a.decision = decision; a.decided_by = user.email; a.decided_at = new Date(); a.comment = comment || '';
     writeRecord_('Approvals', a, a._row);
     rec = findDeal_(a.deal_id);
@@ -3756,7 +3955,7 @@ function apiDecideApproval(approvalId, decision, comment) {
     rec.input_json = JSON.stringify(deal);
     rec.updated_at = new Date().toISOString();
     writeRecord_('Deals', rec, rec._row);
-    audit_('APPROVAL_' + decision.toUpperCase(), { approvalId: approvalId, comment: comment || '' }, a.deal_id);
+    audit_('APPROVAL_' + decision.toUpperCase(), { approvalId: approvalId, comment: comment || '', level: a.level || 'SUPERADMIN', by: user.email }, a.deal_id);
   } finally {
     lock.releaseLock();
   }
@@ -3779,6 +3978,15 @@ function apiDecideApproval(approvalId, decision, comment) {
   return { decision: decision, generation: gen };
 }
 
+/** "Approve now" on the deal itself (Amith's own deals, or the approver opening the deal): decides its pending approval. */
+function apiDecideDealApproval(dealId, decision, comment) {
+  var user = requireUser_([CONFIG.ROLES.SUPERADMIN, CONFIG.ROLES.MANAGER]);
+  var a = readRecords_('Approvals').filter(function (x) { return x.deal_id === dealId && !x.decision; }).pop();
+  if (!a) throw new Error('Nothing is waiting for approval on this deal. Generate it first.');
+  if (!canDecideApproval(user, a)) throw new Error('This approval is not yours to decide.');
+  return apiDecideApproval(a.approval_id, decision, comment);
+}
+
 function apiSetDealStatus(dealId, status) {
   var user = requireUser_();
   var rec = findDeal_(dealId);
@@ -3799,7 +4007,14 @@ function apiSetDealStatus(dealId, status) {
 function apiDashboard(opts) {
   var user = requireUser_();  // everyone: rep = own, manager = team, superadmin = all
   var users = getMaster_().Users;
-  var rows = readRecords_('Deals').filter(function (r) { return canAccessDeal(user, r.created_by, users); }).map(dealSummary);
+  var pend = {};
+  readRecords_('Approvals').forEach(function (a) { if (!a.decision) pend[a.deal_id] = a; });
+  var nameOf = function (e) { var u = (users || []).filter(function (x) { return String(x.email).toLowerCase() === String(e || '').toLowerCase(); })[0]; return u ? u.name : ''; };
+  var rows = readRecords_('Deals').filter(function (r) { return canAccessDeal(user, r.created_by, users); }).map(function (r) {
+    var sm = dealSummary(r), a = pend[r.deal_id];
+    if (a && sm.approvalStatus === 'Pending') { sm.approvalLevel = a.level || 'SUPERADMIN'; sm.approverName = a.level === 'MANAGER' ? nameOf(a.approver_email) : 'Amith'; }
+    return sm;
+  });
   return { stats: dashboardStats(rows, users, new Date(), { periodDays: (opts || {}).periodDays || 0, staleDays: staleDaysSetting_(),
     partners: user.role === CONFIG.ROLES.SUPERADMIN ? getMaster_().Partners || [] : null }), deals: rows };
 }
@@ -3813,7 +4028,7 @@ function apiResyncSharing() {
     var rec = deals[d.deal_id];
     if (!rec || d.status === 'Superseded') return;
     var owner = (users || []).filter(function (u) { return String(u.email).toLowerCase() === String(rec.created_by).toLowerCase(); })[0] || {};
-    shareFiles_([d.pdf_file_id].filter(String), [rec.created_by, owner.manager_email].filter(Boolean));  // PDFs only
+    shareFiles_([d.pdf_file_id].filter(String), [rec.created_by].concat(managersAbove(users, rec.created_by)).filter(Boolean));  // PDFs only, owner + managers up the line
     n++;
   });
   audit_('SHARING_RESYNC', { documents: n });
@@ -4461,6 +4676,7 @@ function apiBootstrap() {
   var user = getCurrentUser();
   if (!user.ok) return { user: user };
   var m = getMaster_();
+  user.approvalLadder = approvalLadder(m.Users, user.email);
   return {
     user: user,
     lists: {

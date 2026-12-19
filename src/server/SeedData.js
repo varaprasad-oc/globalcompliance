@@ -7,7 +7,7 @@
 var SEED = {
   Users: {
     kind: 'master',
-    headers: ['email', 'name', 'role', 'manager_email', 'region', 'phone', 'active', 'title'],
+    headers: ['email', 'name', 'role', 'manager_email', 'region', 'phone', 'active', 'title', 'discount_limit'],
     rows: [
       ['amith@optculture.com', 'Amith Lulla', 'Superadmin', '', 'Global', '', true, 'Chief Executive Officer'],
       ['varaprasad@optculture.com', 'Varaprasad SN', 'Manager', 'amith@optculture.com', 'MEA', '+971 52 904 5457', true, '']
@@ -293,7 +293,7 @@ var SEED = {
   },
   Approvals: {
     kind: 'record',
-    headers: ['approval_id', 'deal_id', 'version', 'requested_by', 'requested_at', 'reasons', 'decision', 'decided_by', 'decided_at', 'comment']
+    headers: ['approval_id', 'deal_id', 'version', 'requested_by', 'requested_at', 'reasons', 'decision', 'decided_by', 'decided_at', 'comment', 'level', 'approver_email', 'max_discount']
   },
   Acceptances: {
     kind: 'record',

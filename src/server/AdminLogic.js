@@ -4,7 +4,7 @@
 
 /** Tabs the Superadmin may edit in the app, with column types and the key column. */
 var ADMIN_TABS = {
-  Users: { key: 'email', bool: ['active'], numeric: [] },
+  Users: { key: 'email', bool: ['active'], numeric: ['discount_limit'] },
   Entities: { key: 'entity_id', bool: ['active'], numeric: [] },
   Countries: { key: 'country', bool: [], numeric: [] },
   Markets: { key: 'market', bool: [], numeric: ['discount'] },
@@ -88,6 +88,7 @@ function userRowErrors(row, users, opts) {
   if (mgr && mgr === email) e.push('A user cannot report to themselves');
   if (row.role === 'Rep' && !mgr) e.push('Please choose the reporting manager for this Rep');
   if (mgr && users && !managerOptions(users).some(function (m) { return m.email === mgr; })) e.push('Reporting manager must be an active Manager or Superadmin');
+  if (row.discount_limit !== undefined && row.discount_limit !== '' && !(Number(row.discount_limit) >= 0 && Number(row.discount_limit) <= 100)) e.push('Discount limit must be a percentage between 0 and 100 (e.g. 10)');
   if (mgr && users && reportsTo(users, mgr, email)) e.push('Circular reporting: ' + mgr + ' already reports to ' + email);
   if (users && !opts.request) {
     var others = users.filter(function (u) { return String(u.email).toLowerCase() !== email && u.role === 'Superadmin' && isTrue(u.active); });
@@ -106,6 +107,15 @@ function reportsTo(users, email, managerEmail) {
     seen[cur] = true; cur = by[cur];
   }
   return false;
+}
+
+/** Everyone above a user in the reporting line (direct manager first), stopping at loops. Used to share PDFs with the whole line. */
+function managersAbove(users, email) {
+  var by = {}, out = [], seen = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = String(u.manager_email || '').toLowerCase(); });
+  var cur = by[String(email || '').toLowerCase()];
+  while (cur && !seen[cur]) { seen[cur] = true; out.push(cur); cur = by[cur]; }
+  return out;
 }
 
 /** A manager's whole team: everyone reporting to them directly or through other managers (not the manager). */

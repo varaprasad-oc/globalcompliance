@@ -83,3 +83,19 @@ test('Referral partner is internal only: not used by any document data', (c) => 
     if (JSON.stringify(data).includes('P-SECRET')) throw new Error(t + ' contains the partner');
   });
 });
+
+test('Dashboard: exceptions by approval level versus live (Won)', () => {
+  const c = global.__ctx;
+  const rows = [
+    { dealId: 'A', status: 'Order Form generated', approvalStatus: 'Within own limit', valueUsd: 100, createdBy: 'r@optculture.com' },
+    { dealId: 'B', status: 'Pending approval', approvalStatus: 'Pending', approvalLevel: 'MANAGER', approverName: 'VP', valueUsd: 200, createdBy: 'r@optculture.com' },
+    { dealId: 'C', status: 'Pending approval', approvalStatus: 'Pending', valueUsd: 300, createdBy: 'r@optculture.com' },
+    { dealId: 'D', status: 'Won', approvalStatus: 'Approved', valueUsd: 400, createdBy: 'r@optculture.com' },
+    { dealId: 'E', status: 'Won', approvalStatus: 'Not required', valueUsd: 500, createdBy: 'r@optculture.com' },
+    { dealId: 'F', status: 'Lost', approvalStatus: 'Rejected', valueUsd: 50, createdBy: 'r@optculture.com' }
+  ];
+  const s = c.dashboardStats(rows, [], new Date('2026-12-19'), {});
+  const by = {}; s.exceptions.forEach((x) => { by[x.key] = [x.count, x.valueUsd]; });
+  eq(by, { SELF: [1, 100], REQUIRED: [0, 0], MANAGER: [1, 200], SUPERADMIN: [1, 300], APPROVED: [1, 400], REJECTED: [0, 0] }, 'lost deals left out');
+  eq(s.live, { count: 2, valueUsd: 900, withException: 1, withExceptionUsd: 400 });
+});

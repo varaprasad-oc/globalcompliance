@@ -55,3 +55,21 @@ test('Tables never split: framed short tables get "row cannot split"; long table
   ]);
   eq(c.tablePagingRequests({ tabs: [{ documentTab: { body: { content: doc.body.content } } }] }).length, 3, 'tabbed docs too');
 });
+
+test('Page layout: headings keep with next, paragraphs never split, only the cover page break', () => {
+  const c = global.__ctx;
+  const doc = { body: { content: [
+    { startIndex: 1, endIndex: 20, paragraph: { paragraphStyle: { namedStyleType: 'HEADING_2' } } },
+    { startIndex: 20, endIndex: 21, paragraph: { paragraphStyle: { namedStyleType: 'NORMAL_TEXT' } } },
+    { startIndex: 21, endIndex: 90, paragraph: { paragraphStyle: { namedStyleType: 'NORMAL_TEXT' } } },
+    { startIndex: 90, endIndex: 200, table: { tableRows: [] } }
+  ] } };
+  const r = c.paragraphPagingRequests(doc);
+  eq(r.length, 2, 'empty paragraph skipped, table not a paragraph');
+  eq([r[0].updateParagraphStyle.paragraphStyle, r[0].updateParagraphStyle.fields], [{ keepLinesTogether: true, keepWithNext: true }, 'keepLinesTogether,keepWithNext']);
+  eq(r[1].updateParagraphStyle.paragraphStyle, { keepLinesTogether: true });
+  eq([c.KEEP_TABLE_MAX_ROWS, c.MAX_PAGEBREAKS], [12, 1]);
+  const fs = require('fs'), path = require('path');
+  const tpl = fs.readFileSync(path.join(__dirname, '..', 'templates', 'order_form.html'), 'utf8');
+  eq((tpl.match(/\{\{PAGEBREAK\}\}/g) || []).length, 1, 'Order Form template: one page break, after the cover');
+});

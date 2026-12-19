@@ -323,6 +323,12 @@ function frameShortTables_(body) {
       var first = cell.getChild(0).asParagraph();
       first.setSpacingBefore(0).setSpacingAfter(0).setLineSpacing(1);
       first.editAsText().setFontSize(1);
+      // keep the section heading right above the table with it (no heading stranded at the bottom of a page)
+      var prev = idx > 0 ? body.getChild(idx - 1) : null;
+      if (prev && prev.getType() === DocumentApp.ElementType.PARAGRAPH && prev.asParagraph().getHeading() !== DocumentApp.ParagraphHeading.NORMAL && prev.asParagraph().getText().trim()) {
+        cell.insertParagraph(0, prev.asParagraph().copy());
+        prev.removeFromParent();
+      }
       cell.appendTable(t.copy());
       var after = cell.getChild(cell.getNumChildren() - 1);  // Docs keeps an empty paragraph after a nested table
       if (after.getType() === DocumentApp.ElementType.PARAGRAPH) { after.asParagraph().setSpacingBefore(0).setSpacingAfter(0); after.asParagraph().editAsText().setFontSize(1); }
@@ -335,7 +341,8 @@ function frameShortTables_(body) {
 function keepTablesOnOnePage_(docId) {
   try {
     if (typeof Docs === 'undefined') return;
-    var reqs = tablePagingRequests(Docs.Documents.get(docId));
+    var json = Docs.Documents.get(docId);
+    var reqs = tablePagingRequests(json).concat(paragraphPagingRequests(json));
     if (reqs.length) Docs.Documents.batchUpdate({ requests: reqs }, docId);
   } catch (e) { console.warn('keepTablesOnOnePage_: ' + e); }
 }
@@ -425,15 +432,15 @@ function applyRtl_(container) {
   }
 }
 
-/** A paragraph containing only {{PAGEBREAK}} becomes a page break. */
+/** A paragraph containing only {{PAGEBREAK}} becomes a page break – only the first MAX_PAGEBREAKS (the cover); later ones are dropped. */
 function applyPageBreaks_(body) {
-  var f, guard = 0;
+  var f, guard = 0, done = 0;
   while ((f = body.findText('\\{\\{PAGEBREAK\\}\\}')) && guard++ < 50) {
     var par = f.getElement().getParent();
     while (par.getType() !== DocumentApp.ElementType.PARAGRAPH) par = par.getParent();
     if (par.getParent().getType() !== DocumentApp.ElementType.BODY_SECTION) { replaceLiteral_(par, '{{PAGEBREAK}}', ''); continue; }
     var idx = body.getChildIndex(par);
-    body.insertPageBreak(idx);
-    _removeChild(body, idx + 1);
+    if (done < MAX_PAGEBREAKS) { body.insertPageBreak(idx); _removeChild(body, idx + 1); done++; }
+    else _removeChild(body, idx);
   }
 }

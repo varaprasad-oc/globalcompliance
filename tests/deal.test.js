@@ -85,10 +85,20 @@ test('Superadmin delete plan: deal rows, documents, files, approvals; client onl
   eq(p.fileIds, ['f1', 'p1', 'f3', 'f1b']);
   eq(p.rows, { Deals: [4, 2], Documents: [4, 3, 2], Approvals: [2], Clients: [3] }, 'C1 kept: D2 still uses it; rows bottom-up');
   eq(c.planDealDeletion(['D1', 'D2'], rec).clientIds, ['C1']);
+  rec.Clients.push({ client_id: 'C3', _row: 4 });
+  const pc = c.planDealDeletion([], rec, ['C1', 'C3']);
+  eq([pc.dealIds, pc.clientIds, pc.rows.Deals, pc.rows.Clients], [['D1', 'D2'], ['C1', 'C3'], [3, 2], [4, 2]], 'client clean-up: all its deals; clients with no deals too');
 });
 
 test('Order Form numbers are monthly with a dash: OC-Q-2026-11-0001', (c) => {
   eq(c.formatDocNo('OC-Q', c.numberingPeriod('2026-11', new Date(2026, 10, 22)), 1), 'OC-Q-2026-11-0001');
   eq(c.numberingPeriod('2026-11', new Date(2026, 11, 1)), '2026-12', 'new month');
   eq(c.SEED.Numbering.rows.filter((r) => r[0] === 'ORDER_FORM')[0].slice(1, 3), ['OC-Q', '2026-11']);
+});
+
+test('Client website is mandatory and must look like a web address (dummy.com allowed)', () => {
+  const c = global.__ctx, { sampleDeal } = require('./fixtures');
+  const ev = (w) => { const d = JSON.parse(JSON.stringify(sampleDeal)); d.client.website = w; return c.evaluateDeal(global.M, d).errors.filter((e) => /website/i.test(e)); };
+  eq(ev('dummy.com'), []); eq(ev('https://www.frg.store/en'), []);
+  eq(ev('').length, 1); eq(ev('none').length, 1); eq(ev('-').length, 1);
 });

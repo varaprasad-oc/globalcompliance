@@ -209,3 +209,28 @@ Proposal · Quotation & Order Form · Terms of Service · PDPL (DPA)
 - Request access: an @optculture.com person not yet set up sees the same form (email locked; role Rep or Manager only, never Superadmin). The request goes to the AccessRequests tab and Amith is emailed with **Approve / Reject** buttons.
 - **One-click approve** from the email: it activates immediately, but only when the person clicking is signed in as an active Superadmin. Forwarded links and link scanners are refused. Requests expire after 14 days, and each person can send at most 3 per day.
 - Requests also appear on the Approvals screen, where Amith can change the role or manager before approving. The requester is emailed with the app link, and their manager is copied on that email.
+
+## 2026-12-19 – Feedback round (8 items)
+1. **Amith's own Order Forms** follow the same flow as a rep's. The deal is saved and generated as a draft. Amith then sees the exceptions on the deal with an **Approve now** button, logged the same way as approvals on the Approvals screen.
+2. **Payment terms** (billing frequency) is a dropdown: Monthly / Quarterly / Half-yearly / Annually. The Order Form prints the amount per instalment next to the yearly amount. Old deals saved as "Annual" read as Annually.
+3–4. **Teams and discount limits.**
+   - Amith manages employees on a **Teams** screen: email, name, designation, role, reports to, discount limit %. It is the Users tab, so edits in the sheet show in the app.
+   - Every limit is a **% off the standard price** and limits are never stacked. Example with a rep at 10% and Varaprasad at 15%: 100→90 needs no approval (logged as "Within own limit"); below 90 down to 85 goes to Varaprasad; below 85 goes to Amith.
+   - The **biggest single discount** on the deal (licence, one-time fee or messaging) decides who approves.
+   - Above the reporting manager's limit, the deal goes to the next manager up the line whose limit covers it, and finally to Amith.
+   - Amith can approve any level.
+   - WhatsApp credits, below-floor messaging prices and MSA §7 exceptions always go to Amith.
+   - A manager's own deal above their own limit goes up their reporting line.
+   - Managers have an Approvals screen showing only the approvals routed to them.
+   - Every approval stores its level, approver and largest discount.
+5. **PDF layout.**
+   - Only one fixed page break (after the cover).
+   - Headings stay with what follows them, and short tables carry their heading.
+   - Tables of up to 12 rows never split. Longer tables continue with the header row repeated.
+   - Paragraphs and numbered points never split across pages.
+6. **Client website is mandatory.** It must look like a web address; a client with no website enters dummy.com.
+7. **Visibility.**
+   - Amith sees everything; a manager sees their whole team (all levels below them); a rep sees only their own deals.
+   - PDFs are shared with every manager up the line.
+   - The dashboard adds **Exceptions vs live**: deals with special pricing by approval level, and Won value with and without exceptions.
+8. **Delete is Superadmin only.** My Deals has "Select all matching" (every page), and a new **Clients – clean-up** list with select all. Deleting a client removes all its deals and documents, after a typed DELETE confirmation, and is logged. Everyone else changes deals by creating new versions.

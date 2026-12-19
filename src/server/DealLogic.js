@@ -149,11 +149,14 @@ function selectedDocs(deal) {
 }
 
 /** Full check of a deal: quote, blocking errors, missing fields per selected document, approval need. */
-function evaluateDeal(master, deal) {
+function evaluateDeal(master, deal, ownerEmail) {
   var errors = [];
   var c = deal.client || {}, com = deal.commercial || {};
   if (!c.legalName) errors.push('Client legal name is required');
   if (!c.country) errors.push('Country is required');
+  var web = String(c.website || '').trim();
+  if (!web) errors.push('Client website is required (no website? enter dummy.com)');
+  else if (!/^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(web)) errors.push('Client website must be a web address like clientbrand.com (no website? enter dummy.com)');
   var docs = selectedDocs(deal);
   if (!docs.length) errors.push('Select at least one document');
   if (deal.entityId && !(master.Entities || []).some(function (e) { return e.entity_id === deal.entityId; })) errors.push('Unknown contracting entity');
@@ -175,7 +178,7 @@ function evaluateDeal(master, deal) {
   var missing = {};
   docs.forEach(function (t) { var mm = missingForDoc(t, deal); if (mm.length) missing[t] = mm; });
 
-  return {
+  return withApprovalRoute({
     ok: errors.length === 0,
     errors: errors,
     quote: quote.ok ? quote : null,
@@ -189,7 +192,87 @@ function evaluateDeal(master, deal) {
       reference: null, proposed: null, unit: '', diffPct: null, note: '', text: msaExceptions(deal) }] : []) : [],
     changesSinceProposal: quote.ok ? changesSinceProposal(master, deal.proposalBaseline, deal, quote) : [],
     contract: deal.stage === 'CONTRACT' || deal.stage === 'MSA' ? { mode: contractMode(deal), msa: existingMsa(deal), stage: deal.stage } : null
-  };
+  }, master.Users, ownerEmail);
+}
+
+/**
+ * Who approves (decision 2026-12-19). Every limit is a % discount from the STANDARD price (never stacked):
+ * the biggest single discount on the deal decides. Within the owner's own limit → no approval (logged);
+ * otherwise the first manager up the reporting line whose limit covers it; otherwise the Superadmin (Amith).
+ * Lines with no standard price (WhatsApp credits), below-floor messaging and MSA §7 text always go to the Superadmin.
+ */
+function approvalRoute(users, ownerEmail, items) {
+  var by = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = u; });
+  var maxDisc = 0, superOnly = [];
+  (items || []).forEach(function (it) {
+    if (it.text || it.diffPct === null || it.diffPct === undefined || /below floor/i.test(it.note || '')) superOnly.push(it.item);
+    else maxDisc = Math.max(maxDisc, Math.round(-Number(it.diffPct) * 10000) / 10000);
+  });
+  var owner = by[String(ownerEmail || '').toLowerCase()];
+  var sa = (users || []).filter(function (u) { return u.role === 'Superadmin' && isTrue(u.active); })[0] || {};
+  var res = { maxDiscountPct: maxDisc, ownerLimitPct: owner ? discountLimit(owner) : 0, superadminOnly: superOnly };
+  var toSuper = function () { return Object.assign(res, { level: 'SUPERADMIN', approverEmail: String(sa.email || '').toLowerCase(), approverName: sa.name || 'Amith' }); };
+  if (!(items || []).length) return Object.assign(res, { level: 'NONE' });
+  if (superOnly.length || !owner || owner.role === 'Superadmin') return toSuper();
+  if (maxDisc <= res.ownerLimitPct + 1e-9) return Object.assign(res, { level: 'SELF', approverEmail: String(owner.email).toLowerCase(), approverName: owner.name || owner.email });
+  var cur = String(owner.manager_email || '').toLowerCase(), seen = {};
+  while (cur && by[cur] && !seen[cur]) {
+    seen[cur] = true;
+    var m = by[cur];
+    if (m.role === 'Superadmin') break;
+    if (isTrue(m.active) && maxDisc <= discountLimit(m) + 1e-9) return Object.assign(res, { level: 'MANAGER', approverEmail: cur, approverName: m.name || cur, approverLimitPct: discountLimit(m) });
+    cur = String(m.manager_email || '').toLowerCase();
+  }
+  return toSuper();
+}
+
+/** May this user decide this pending approval? Superadmin: any. Manager: only those routed to them. */
+function canDecideApproval(user, a) {
+  if (!user || !user.ok) return false;
+  if (user.role === 'Superadmin') return true;
+  return user.role === 'Manager' && a.level === 'MANAGER' && String(a.approver_email || '').toLowerCase() === String(user.email).toLowerCase();
+}
+
+/** A user's own discount limit as a fraction (Users.discount_limit is entered as a percentage, e.g. 10). */
+function discountLimit(u) {
+  var v = Number(u && u.discount_limit);
+  if (!(v > 0)) return 0;
+  return Math.min(v > 1 ? v / 100 : v, 1);
+}
+
+/**
+ * The owner's approval ladder for the live badges while typing a price: own limit, managers up the line, then Amith.
+ * [{level, name, email, pct}] – pct as a fraction; the first step whose pct covers a discount approves it.
+ */
+function approvalLadder(users, ownerEmail) {
+  var by = {};
+  (users || []).forEach(function (u) { by[String(u.email).toLowerCase()] = u; });
+  var owner = by[String(ownerEmail || '').toLowerCase()];
+  var sa = (users || []).filter(function (u) { return u.role === 'Superadmin' && isTrue(u.active); })[0] || {};
+  if (!owner) return [];
+  if (owner.role === 'Superadmin') return [{ level: 'SUPERADMIN', name: owner.name || 'Amith', email: String(owner.email).toLowerCase(), pct: 1, self: true }];
+  var out = [{ level: 'SELF', name: owner.name || owner.email, email: String(owner.email).toLowerCase(), pct: discountLimit(owner) }];
+  var cur = String(owner.manager_email || '').toLowerCase(), seen = {};
+  while (cur && by[cur] && !seen[cur]) {
+    seen[cur] = true;
+    var m = by[cur];
+    if (m.role === 'Superadmin') break;
+    if (isTrue(m.active)) out.push({ level: 'MANAGER', name: m.name || cur, email: cur, pct: discountLimit(m) });
+    cur = String(m.manager_email || '').toLowerCase();
+  }
+  out.push({ level: 'SUPERADMIN', name: sa.name || 'Amith', email: String(sa.email || '').toLowerCase(), pct: 1 });
+  return out;
+}
+
+/** Apply the route to an evaluation (only when the deal owner is known). */
+function withApprovalRoute(ev, users, ownerEmail) {
+  if (!ownerEmail || !users) return ev;
+  ev.approvalLadder = approvalLadder(users, ownerEmail);
+  if (!ev.needsApproval) { ev.approval = { level: 'NONE' }; return ev; }
+  ev.approval = approvalRoute(users, ownerEmail, ev.approvalItems);
+  if (ev.approval.level === 'SELF') ev.needsApproval = false;   // within the owner's own limit: no approval, but logged
+  return ev;
 }
 
 /** May this user see / edit a deal owned by ownerEmail? Superadmin: all. Owner: yes. Manager: own team. */
@@ -225,7 +308,7 @@ function dealRecord(deal, evaluation, userEmail, nowIso, existing) {
     input_json: JSON.stringify(deal),
     quote_json: evaluation.quote ? JSON.stringify(evaluation.quote) : '',
     needs_approval: !!evaluation.needsApproval,
-    approval_status: !evaluation.needsApproval ? 'Not required'
+    approval_status: !evaluation.needsApproval ? ((evaluation.approval || {}).level === 'SELF' ? 'Within own limit' : 'Not required')
       : (existing && (existing.approval_status === 'Approved' || existing.approval_status === 'Pending') && existing.quote_json === JSON.stringify(evaluation.quote) &&
           _exceptionsOf(existing) === String(evaluation.msaExceptions || ''))
         ? existing.approval_status : 'Required',
@@ -327,7 +410,7 @@ function dashboardStats(summaries, users, now, opts) {
     map[key].count++; map[key].valueUsd += sm.valueUsd || 0;
   }
   var f = { draft: 0, sent: 0, msa: 0, won: 0, lost: 0 };
-  var mini = function (sm) { return { dealId: sm.dealId, clientName: sm.clientName, valueUsd: sm.valueUsd, status: sm.status, owner: nameOf[String(sm.createdBy).toLowerCase()] || sm.createdBy }; };
+  var mini = function (sm) { return { dealId: sm.dealId, clientName: sm.clientName, valueUsd: sm.valueUsd, status: sm.status, owner: nameOf[String(sm.createdBy).toLowerCase()] || sm.createdBy, approver: sm.approverName || '' }; };
   summaries.forEach(function (sm) {
     var open = sm.status !== 'Won' && sm.status !== 'Lost';
     if (open) s.pipelineUsd += sm.valueUsd || 0;
@@ -351,6 +434,25 @@ function dashboardStats(summaries, users, now, opts) {
     if (stage === 'MSA' && ['Order Form accepted', 'MSA generated', 'Pending approval', 'Rejected'].indexOf(sm.status) !== -1) s.actions.withLegal.push(mini(sm));
     if (sm.status === 'Rejected') s.actions.rejected.push(mini(sm));
   });
+  // Exceptions (any discount from the standard price) versus what is live (Won) – decision 2026-12-19
+  var EXC = [['SELF', 'Within own limit (no approval)'], ['REQUIRED', 'Not yet sent for approval'], ['MANAGER', 'Waiting – reporting manager'], ['SUPERADMIN', 'Waiting – Amith'],
+    ['APPROVED', 'Approved'], ['REJECTED', 'Rejected']];
+  var eb = {};
+  EXC.forEach(function (x) { eb[x[0]] = { key: x[0], label: x[1], count: 0, valueUsd: 0, deals: [] }; });
+  s.live = { count: 0, valueUsd: 0, withException: 0, withExceptionUsd: 0 };
+  summaries.forEach(function (sm) {
+    var st = sm.approvalStatus, k = st === 'Within own limit' ? 'SELF' : st === 'Required' ? 'REQUIRED' : st === 'Pending' ? (sm.approvalLevel === 'MANAGER' ? 'MANAGER' : 'SUPERADMIN')
+      : st === 'Approved' ? 'APPROVED' : st === 'Rejected' ? 'REJECTED' : '';
+    if (sm.status === 'Won') {
+      s.live.count++; s.live.valueUsd += sm.valueUsd || 0;
+      if (k) { s.live.withException++; s.live.withExceptionUsd += sm.valueUsd || 0; }
+    }
+    if (!k || sm.status === 'Lost') return;
+    eb[k].count++; eb[k].valueUsd += sm.valueUsd || 0;
+    if (eb[k].deals.length < 8) eb[k].deals.push(Object.assign(mini(sm), { discountPct: sm.specialDiscountPct || 0, approver: sm.approverName || '' }));
+  });
+  s.exceptions = EXC.map(function (x) { return eb[x[0]]; });
+
   // partner performance (Superadmin only: opts.partners is passed for Superadmin)
   if (opts.partners) {
     var pName = {};
@@ -466,15 +568,18 @@ function assertCellSizes(rec) {
  * Clients are removed only when no remaining deal uses them.
  * Returns { rows: { tab: [rowNumbers desc] }, fileIds: [...], dealIds: [...], clientIds: [...] }.
  */
-function planDealDeletion(dealIds, records) {
+function planDealDeletion(dealIds, records, clientIds) {
   var ids = {}; (dealIds || []).forEach(function (d) { ids[d] = true; });
+  // Clients clean-up: every deal of the chosen clients goes too, and the client rows are removed even with no deals
+  var forced = {}; (clientIds || []).forEach(function (c) { forced[c] = true; });
+  (records.Deals || []).forEach(function (r) { if (r.client_id && forced[r.client_id]) ids[r.deal_id] = true; });
   var deals = (records.Deals || []).filter(function (r) { return ids[r.deal_id]; });
   var docs = (records.Documents || []).filter(function (r) { return ids[r.deal_id]; });
   var appr = (records.Approvals || []).filter(function (r) { return ids[r.deal_id]; });
   var gone = {}; deals.forEach(function (r) { if (r.client_id) gone[r.client_id] = true; });
   var stillUsed = {};
   (records.Deals || []).forEach(function (r) { if (!ids[r.deal_id] && r.client_id) stillUsed[r.client_id] = true; });
-  var clients = (records.Clients || []).filter(function (c) { return gone[c.client_id] && !stillUsed[c.client_id]; });
+  var clients = (records.Clients || []).filter(function (c) { return forced[c.client_id] || (gone[c.client_id] && !stillUsed[c.client_id]); });
   var desc = function (list) { return list.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; }); };
   var files = [];
   docs.forEach(function (d) { [d.doc_file_id, d.pdf_file_id].forEach(function (f) { if (f && files.indexOf(String(f)) === -1) files.push(String(f)); }); });

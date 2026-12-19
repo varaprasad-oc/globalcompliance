@@ -198,7 +198,9 @@ function buildDocData(docType, master, deal, quote, ctx) {
     fields.SubscriptionEndDate = start ? fmtDate(_addMonths(start, term)) : term + ' months from go-live';
     fields.RenewalTerm = term + ' months';
     fields.AutoRenewal = _yesNo(com.autoRenew !== false);
-    fields.BillingCycle = _v(com.billingCycle || 'Annual');
+    var bf = billingFrequency(com.billingCycle);
+    fields.BillingCycle = bf.label;
+    var inst = function (annual) { return bf.periods > 1 ? ' (' + m(Math.round(annual / bf.periods * 100) / 100) + ' ' + bf.per + ')' : ''; };
     fields.PaymentMethod = _v(com.paymentMethod || 'Bank Transfer');
     fields.PONumber = _v(com.poNumber || 'Not applicable');
     fields.MsaRef = msaRef;
@@ -213,9 +215,9 @@ function buildDocData(docType, master, deal, quote, ctx) {
       product: 'OptCulture ' + op.package + ' Plan – platform licence',
       scope: op.sites + (op.sites === 1 ? ' site (' : ' sites (') + quote.stores + (quote.stores === 1 ? ' store' : ' stores') + (quote.ecomSites ? ' + ' + quote.ecomSites + ' e-commerce' : '') + ') @ ' + m(op.finalPricePerSite) + ' / site / month',
       billing: fields.BillingCycle + ', in advance',
-      amount: m(op.licenceAnnual) + ' / year'
+      amount: m(op.licenceAnnual) + ' / year' + inst(op.licenceAnnual)
     }].concat(op.addOns.map(function (a) {
-      return { product: a.label, scope: 'Add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' };
+      return { product: a.label, scope: 'Add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' + inst(a.total * 12) };
     }));
 
     lists.UsageLines = [{
@@ -240,11 +242,11 @@ function buildDocData(docType, master, deal, quote, ctx) {
         product: 'Additional licences – OptCulture ' + op.package + ' Plan',
         scope: tq.addedSites + (tq.addedSites === 1 ? ' site (' : ' sites (') + (tq.addStores ? tq.addStores + (tq.addStores === 1 ? ' store' : ' stores') : '') +
           (tq.addStores && tq.addEcomSites ? ' + ' : '') + (tq.addEcomSites ? tq.addEcomSites + ' e-commerce' : '') + ') @ ' + m(op.finalPricePerSite) + ' / site / month',
-        billing: fields.BillingCycle + ', in advance', amount: m(op.licenceAnnual) + ' / year'
+        billing: fields.BillingCycle + ', in advance', amount: m(op.licenceAnnual) + ' / year' + inst(op.licenceAnnual)
       }] : []).concat(op.addOns.map(function (a) {
-        return { product: a.label, scope: 'New add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' };
+        return { product: a.label, scope: 'New add-on', billing: fields.BillingCycle + ', in advance', amount: a.text ? a.text : m(a.total * 12) + ' / year' + inst(a.total * 12) };
       })).concat(tq.comms.map(function (c) {
-        return { product: 'Platform messaging – up to ' + Number(c.messages).toLocaleString('en-US') + ' / month', scope: 'Communication pack', billing: fields.BillingCycle + ', in advance', amount: m(c.total * 12) + ' / year' };
+        return { product: 'Platform messaging – up to ' + Number(c.messages).toLocaleString('en-US') + ' / month', scope: 'Communication pack', billing: fields.BillingCycle + ', in advance', amount: m(c.total * 12) + ' / year' + inst(c.total * 12) };
       }));
       lists.OneTimeLines = op.oneTime.concat(quote.optionalOneTime).map(function (l) {
         var credits = /^WA_/.test(l.id);
@@ -304,4 +306,14 @@ function checkTemplateTokens(text, data) {
     if (!ok && unknown.indexOf(t) === -1) unknown.push(t);
   });
   return unknown;
+}
+
+/** Payment terms / billing frequency on the Order Form (decision 2026-12-19). Old deals saved "Annual" read as Annually. */
+var BILLING_FREQUENCIES = ['Monthly', 'Quarterly', 'Half-yearly', 'Annually'];
+function billingFrequency(v) {
+  var t = String(v || '').trim().toLowerCase();
+  if (/^month/.test(t)) return { label: 'Monthly', periods: 12, per: 'per month' };
+  if (/^quarter/.test(t)) return { label: 'Quarterly', periods: 4, per: 'per quarter' };
+  if (/^half|semi/.test(t)) return { label: 'Half-yearly', periods: 2, per: 'per half-year' };
+  return { label: 'Annually', periods: 1, per: 'per year' };
 }

@@ -6,7 +6,10 @@ const ctx = vm.createContext({ console });
 ['Util.js', 'SeedData.js', 'Pricing.js', 'DocData.js', 'DealLogic.js', 'AiLogic.js', 'GenLogic.js', 'AdminLogic.js', 'AcceptLogic.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/server', f), 'utf8'), ctx));
 const M = ctx.masterFromSeed(ctx.SEED);
 M.Templates = ['PROPOSAL', 'ORDER_FORM', 'MSA'].map((t) => ({ doc_type: t, language: 'EN', file_id: 'f-' + t, active: true })).concat([{ doc_type: 'MSA', language: 'AR', file_id: 'f-ar', active: true }]);
+M.Users.find((u) => u.email === 'varaprasad@optculture.com').discount_limit = 5;
+M.Users.push({ email: 'nihaar@optculture.com', name: 'Nihaar Akula', role: 'Rep', manager_email: 'varaprasad@optculture.com', region: 'MEA', phone: '+971 50 000 0000', active: true, title: 'SDR', discount_limit: 10 });
 let USER = { ok: true, email: 'varaprasad@optculture.com', name: 'Varaprasad SN', role: 'Manager' };
+const ownerOf = (d) => (d && d.dealId && store.deals[d.dealId] ? store.deals[d.dealId].created_by : USER.email);
 const store = { deals: {}, clients: [], approvals: [], access: [] }; let seq = 0;
 const api = {
   apiAccessRequestForm: () => ({ email: USER.email, managers: ctx.managerOptions(M.Users), regions: ['Global', 'MEA'], prefill: null, pending: null }),
@@ -14,24 +17,27 @@ const api = {
     store.access.push({ requestId: 'AR-1', email: USER.email, name: f.name, role: f.role, managerEmail: f.manager_email, region: f.region, phone: f.phone, title: f.title, requestedAt: new Date().toISOString(), req: f }); return { ok: true }; },
   apiListAccessRequests: () => store.access.filter((a) => !a.decision),
   apiManagerOptions: () => ctx.managerOptions(M.Users),
+  apiDecideDealApproval: (id, d, c) => { const a = store.approvals.find((x) => x.dealId === id && !x.decision); if (!a) throw new Error('nothing pending'); return api.apiDecideApproval(a.approvalId, d, c); },
+  apiListClientsForCleanup: () => [{ clientId: 'C-0001', legalName: 'Test Client A', country: 'UAE', owner: 'nihaar@optculture.com', deals: 2, msaNo: '' }, { clientId: 'C-0002', legalName: 'Test Client B', country: 'Egypt', owner: 'varaprasad@optculture.com', deals: 0, msaNo: '' }],
+  apiDeleteClients: (ids, t) => { if (t !== 'DELETE') throw new Error('no'); store.deletedClients = ids; return { clients: ids.length, deals: 2, files: 4, folders: 1, failedFiles: 0 }; },
   apiDecideAccessRequest: (id, d, edits) => { const a = store.access.find((x) => x.requestId === id); a.decision = d;
     if (d === 'Approved') { const row = ctx.userRowFromRequest({ email: a.email, name: a.name, role: a.role, manager_email: a.managerEmail, region: a.region, phone: a.phone, title: a.title }, edits);
       const e = ctx.userRowErrors(row, M.Users, {}); if (e.length) throw new Error(e.join('; ')); M.Users.push(row); }
     return { ok: true, message: a.name + (d === 'Approved' ? ' can now use the app' : ' rejected') }; },
-  apiBootstrap: () => ({ user: USER, lists: { features: ctx.featureMatrix(M, M.Packages.map((r) => r.package)), markets: M.Markets.map((r) => r.market), currencies: M.Currencies.map((r) => r.code), packages: M.Packages.map((r) => r.package), countries: M.Countries,
+  apiBootstrap: () => ({ user: Object.assign({}, USER, USER.ok ? { approvalLadder: ctx.approvalLadder(M.Users, USER.email) } : {}), lists: { features: ctx.featureMatrix(M, M.Packages.map((r) => r.package)), markets: M.Markets.map((r) => r.market), currencies: M.Currencies.map((r) => r.code), packages: M.Packages.map((r) => r.package), countries: M.Countries,
     addOns: M.PriceItems.filter((r) => r.category === 'ADDON').map((r) => ({ id: r.item_id, label: r.label, packages: r.packages })),
     oneTimeItems: M.PriceItems.filter((r) => r.category === 'ONE_TIME' && r.item_id !== 'STORE_INSTALL').map((r) => ({ id: r.item_id, label: r.label, unit: r.unit })) } }),
   apiFormLists: () => ({ partners: [{ id: 'P-1', name: 'Gulf Retail Advisors', country: 'UAE' }], staleDays: 60, aiEnabled: true, languages: ctx.availableLanguages(M), countries: M.Countries, entities: M.Entities.map((e) => ({ id: e.entity_id, name: e.legal_name, type: e.type, country: e.country })),
     commsTiers: M.CommsTiers.map((t) => ({ id: t.tier_id, messages: t.messages, label: t.label })), clients: store.clients }),
-  apiEvaluateDeal: (d) => { const m = ctx.withSnapshot(M, d.refreshPrices ? null : d.pricingSnapshot); ctx.applyCountryDefaults(m, d); return { deal: d, evaluation: ctx.evaluateDeal(m, d) }; },
+  apiEvaluateDeal: (d) => { const m = ctx.withSnapshot(M, d.refreshPrices ? null : d.pricingSnapshot); ctx.applyCountryDefaults(m, d); return { deal: d, evaluation: ctx.evaluateDeal(m, d, ownerOf(d)) }; },
   apiSaveDeal: (d) => { const ex = d.dealId ? store.deals[d.dealId] : null; d = ctx.protectDealFields(d, ex ? JSON.parse(ex.input_json) : null, ex ? ex.status : null, ctx.pricingSnapshot(M)); ctx.applyCountryDefaults(M, d); if (!d.dealId) d.dealId = 'D-TEST-' + (++seq);
-    const ev = ctx.evaluateDeal(ctx.withSnapshot(M, d.pricingSnapshot), d); const rec = ctx.dealRecord(d, ev, USER.email, new Date().toISOString(), ex); store.deals[d.dealId] = rec; return { deal: d, evaluation: ev, summary: ctx.dealSummary(rec) }; },
+    const ev = ctx.evaluateDeal(ctx.withSnapshot(M, d.pricingSnapshot), d, ex ? ex.created_by : USER.email); const rec = ctx.dealRecord(d, ev, ex ? ex.created_by : USER.email, new Date().toISOString(), ex); store.deals[d.dealId] = rec; return { deal: d, evaluation: ev, summary: ctx.dealSummary(rec) }; },
   apiListDeals: () => Object.values(store.deals).map(ctx.dealSummary),
-  apiGetDeal: (id) => { const r = store.deals[id]; const d = JSON.parse(r.input_json); d.status = r.status; return { deal: d, evaluation: ctx.evaluateDeal(ctx.withSnapshot(M, d.pricingSnapshot), d), summary: ctx.dealSummary(r) }; },
+  apiGetDeal: (id) => { const r = store.deals[id]; const d = JSON.parse(r.input_json); d.status = r.status; return { deal: d, evaluation: ctx.evaluateDeal(ctx.withSnapshot(M, d.pricingSnapshot), d, r.created_by), summary: ctx.dealSummary(r) }; },
   apiCloneDeal: (id) => { const c = ctx.cloneDeal(JSON.parse(store.deals[id].input_json), null); c.dealId = null; return api.apiSaveDeal(c); },
   apiPreviewQuote: (i) => ctx.buildQuote(M, i),
   apiDraftNarrative: (d, o) => { ctx.buildNarrativePrompt(M, d, o); return ctx.sanitizeNarrative(JSON.stringify({ executiveSummary: 'FRG is a leading franchisee.\n\nOne program for every brand. It costs USD 70.', journeys: ['Win-back: lapsed shoppers get bonus points.'], multiBrandIntro: 'Shared wallet.' }), M); },
-  apiGenerateDocs: (id) => { const rec = store.deals[id]; const d = JSON.parse(rec.input_json); const ev = ctx.evaluateDeal(M, d); const plan = ctx.planGeneration(d, ev, rec.approval_status);
+  apiGenerateDocs: (id) => { const rec = store.deals[id]; const d = JSON.parse(rec.input_json); const ev = ctx.evaluateDeal(M, d, rec.created_by); const plan = ctx.planGeneration(d, ev, rec.approval_status);
     if (!plan.ok) throw new Error(plan.reason); const NUM = { PROPOSAL: 'OC-P-2026-0001', ORDER_FORM: 'OC-Q-2026-0001', MSA: 'OC-MSA-2026-0001' }; d.docNos = d.docNos || {}; plan.docTypes.forEach((t) => { d.docNos[t] = d.docNos[t] || NUM[t]; }); d.status = plan.status;
     const nr = ctx.dealRecord(d, ev, USER.email, new Date().toISOString(), rec); nr.status = plan.status;
     if (plan.mode === 'DRAFT' && rec.approval_status !== 'Pending') { nr.approval_status = 'Pending'; store.approvals.push({ approvalId: 'A-1', dealId: id, reasons: ev.approvalReasons }); }
@@ -91,6 +97,7 @@ const api = {
   check('Contract fields visible from the start', (await p.isVisible('[data-f="client.address"]')) && (await p.isVisible('[data-f="client.billingContact.email"]')));
   await p.fill('[data-f="client.legalName"]', 'Fashion Retail Group S.A.E.');
   await p.fill('[data-f="client.shortName"]', 'FRG');
+  await p.fill('[data-f="client.website"]', 'frg.store');
   await p.selectOption('#country', 'Egypt');
   check('Currency is locked (fixed by country)', await p.isDisabled('#currency'));
   check('Country sets market/currency/partner', (await p.inputValue('#market')) === 'Emerging' && (await p.inputValue('#currency')) === 'USD' && (await p.inputValue('#entity')) === 'P-EG-CONGINEER');
@@ -121,7 +128,10 @@ const api = {
     const ids = ['market', 'otSpecials', 'onetime', 'pkgs', 'matrix', 'specials', 'comms'].map((i) => document.getElementById(i));
     return ids.every((el, k) => k === 0 || (ids[k - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
   }));
-  check('Subscription price table shows standard USD 75 and Needs approval for 70', (await p.textContent('[data-sp-std="Loyalty"]')).includes('USD 75') && (await p.textContent('[data-sp-badge="Loyalty"]')).includes('Needs approval'));
+  check('Subscription price table shows standard USD 75 and Needs approval for 70', (await p.textContent('[data-sp-std="Loyalty"]')).includes('USD 75') && (await p.textContent('[data-sp-badge="Loyalty"]')).includes('Needs approval: Amith'));
+  await p.fill('input[data-map="commercial.specialPrices"][data-key="Loyalty"]', '73'); await p.waitForTimeout(900);
+  check('Within the manager\'s own 5% limit (73 vs 75 = 2.7%): "Within your limit", no approval', (await p.textContent('[data-sp-badge="Loyalty"]')).includes('Within your limit') && (await p.textContent('#side')).includes('Within your discount limit'));
+  await p.fill('input[data-map="commercial.specialPrices"][data-key="Loyalty"]', '70'); await p.waitForTimeout(900);
   await (await p.$('#view-deal .step[data-step="2"]')).screenshot({ path: path.join(out, 'step2.png') });
   await p.check('#matrix input[data-addon="GIFT_CARDS"][data-pkg="Loyalty"]');
   await p.waitForTimeout(900);
@@ -140,7 +150,7 @@ const api = {
   await p.fill('[data-f="proposal.title"]', 'Unified Omnichannel Loyalty Platform'); await p.selectOption('#orderPackage', 'Loyalty');
   await p.click('#btnNext'); await p.waitForTimeout(700);
   const review = await p.textContent('#review');
-  check('Review shows special price USD 70 and approval reason', review.includes('USD 70') && review.includes('Approval required'));
+  check('Review shows special price USD 70 and approval reason', review.includes('USD 70') && review.includes('approval required'));
   const gb = await p.textContent('#genBlockers');
   await (await p.$('#view-deal .step[data-step="4"]')).screenshot({ path: path.join(out, 'blockers.png') });
   check('Disabled Generate explains what is missing for the Order Form', (await p.isDisabled('#btnGenerate')) && gb.includes('Registered address') && gb.includes('Billing contact email') && !gb.includes('signatory'));
@@ -198,6 +208,11 @@ const api = {
   USER = { ok: true, email: 'amith@optculture.com', name: 'Amith Lulla', role: 'Superadmin' };
   await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('#view-dash:not(.hidden)'); await p.waitForTimeout(600);
   check('Superadmin dashboard shows the pending approval as an action', (await p.textContent('#dash')).includes('Waiting for Amith'));
+  await p.click('nav a[data-view="list"]'); await p.waitForTimeout(400);
+  await p.click('[data-open="D-TEST-1"]'); await p.waitForTimeout(700);
+  check('Amith sees "Approve now" on a pending deal (no need to go to Approvals)', await p.isVisible('#btnApproveNow'));
+  await p.click('nav a[data-view="dash"]'); await p.waitForTimeout(600);
+  check('Dashboard: Exceptions vs live panel with approval levels', (await p.textContent('#dash')).includes('Exceptions vs live') && (await p.textContent('#dash')).includes('Waiting – Amith'));
   check('Approvals menu counts the deal and the access request', (await p.textContent('#apprCount')).trim() === '2');
   await p.click('nav a[data-view="appr"]'); await p.waitForTimeout(500);
   check('Access request card shows the person, role and manager', (await p.textContent('#accessReq')).includes('New Bie') && (await p.inputValue('[data-ar-mgr]')) === 'varaprasad@optculture.com');
@@ -229,7 +244,7 @@ const api = {
   await p.fill('[data-f="commercial.msaRef"]', ''); await p.waitForTimeout(1000);
   check('Order Form package list follows packages', (await p.$$eval('#orderPackage option', (o) => o.map((x) => x.value))).join() === 'Loyalty,Advanced');
   await p.click('#steps div[data-step="4"]'); await p.waitForTimeout(700);
-  check('Approved pricing shown as approved; hint says final', (await p.textContent('#review')).includes('approved by Amith') && (await p.textContent('#genHint')).includes('final'));
+  check('Approved pricing shown as approved; hint says final', (await p.textContent('#review')).includes('Special pricing / terms – approved') && (await p.textContent('#genHint')).includes('final'));
   check('Stage 2 summary shows totals', (await p.textContent('#side')).includes('First year'));
   check('Stage 2 summary lists one-time lines separately', (await p.textContent('#side')).includes('Set-up and Training') && (await p.textContent('#side')).includes('Installation per store (× 46)') && (await p.textContent('#side')).includes('Installation per e-commerce site'));
   check('Generate button says Generate Order Form', (await p.textContent('#btnGenerate')).trim() === 'Generate Order Form' && !(await p.isDisabled('#btnGenerate')));
@@ -303,7 +318,7 @@ const api = {
   check('New deals use the new price', ctx.buildQuote(M, { market: 'Developed', currency: 'USD', stores: 1, ecomSites: 0, packages: ['Loyalty'] }).packages[0].standardPricePerSite === 130);
   await p.selectOption('#admTab', 'Users'); await p.waitForTimeout(400);
   await p.click('#admAdd'); await p.waitForTimeout(200);
-  check('Admin Add user: proper form, Active ticked by default', (await p.isChecked('[data-u=active]')) && (await p.textContent('#admEdit')).includes('Reporting manager'));
+  check('Admin Add user: proper form, Active ticked by default', (await p.isChecked('[data-u=active]')) && (await p.textContent('#admEdit')).includes('Reporting manager') && (await p.textContent('#admEdit')).includes('Add employee'));
   await p.fill('[data-u=email]', 'second.rep@optculture.com'); await p.fill('[data-u=name]', 'Second Rep'); await p.selectOption('[data-u=role]', 'Rep');
   await p.fill('[data-u=region]', 'MEA'); await p.click('#admSave'); await p.waitForTimeout(200);
   check('Admin Add user: missing phone and manager are flagged', (await p.textContent('#toast')).includes('phone') && (await p.textContent('#toast')).includes('reporting manager'));
@@ -372,6 +387,43 @@ const api = {
   p.once('dialog', (d) => d.accept('DELETE'));
   await p.click('#btnDelDeals'); await p.waitForTimeout(600);
   check('Deleted deal disappears from My Deals', !store.deals['D-TEST-2'] && !(await p.textContent('#dealList')).includes('D-TEST-2') && (await p.textContent('#dealList')).includes('D-TEST-1'));
+  // ---------- Teams (Amith) ----------
+  await p.click('nav a[data-view="teams"]'); await p.waitForTimeout(500);
+  const tt2 = await p.textContent('#teamTable');
+  check('Teams: hierarchy with designation, reports-to and discount limits', tt2.includes('↳') && tt2.includes('Nihaar Akula') && tt2.includes('10%') && tt2.includes('Final approver'));
+  await p.click('#teamAdd'); await p.waitForTimeout(200);
+  await p.fill('#teamEdit [data-u=email]', 'ae.one@optculture.com'); await p.fill('#teamEdit [data-u=name]', 'AE One'); await p.selectOption('#teamEdit [data-u=role]', 'Rep');
+  await p.selectOption('#teamEdit [data-u=manager_email]', 'varaprasad@optculture.com'); await p.fill('#teamEdit [data-u=region]', 'MEA'); await p.fill('#teamEdit [data-u=phone]', '+971 50 111 0000');
+  await p.fill('#teamEdit [data-u=title]', 'Account Executive'); await p.fill('#teamEdit [data-u=discount_limit]', '10');
+  await p.screenshot({ path: path.join(out, 'teams.png'), fullPage: true });
+  await p.click('#admSave'); await p.waitForTimeout(400);
+  check('Teams: new employee saved with designation, manager and 10% limit', M.Users.some((u) => u.email === 'ae.one@optculture.com' && Number(u.discount_limit) === 10 && u.title === 'Account Executive' && u.manager_email === 'varaprasad@optculture.com'), await p.textContent('#toast'));
+  // ---------- clients clean-up + select all (Amith) ----------
+  await p.click('nav a[data-view="list"]'); await p.waitForTimeout(400);
+  check('Select all matching button for Superadmin', await p.isVisible('#btnSelAllDeals'));
+  await p.click('#btnLoadClients'); await p.waitForTimeout(300);
+  await p.check('#selAllClients'); await p.waitForTimeout(100);
+  check('Clients clean-up: select all enables delete (2)', (await p.textContent('#btnDelClients')).includes('(2)') && !(await p.isDisabled('#btnDelClients')));
+  p.once('dialog', (d) => d.accept('DELETE'));
+  await p.click('#btnDelClients'); await p.waitForTimeout(500);
+  check('Clients clean-up: deletes the chosen clients after typing DELETE', JSON.stringify(store.deletedClients) === JSON.stringify(['C-0001', 'C-0002']));
+  // ---------- a Rep: live badges by approval level (rep 10%, manager Varaprasad 5%… → set 15%) ----------
+  M.Users.find((u) => u.email === 'varaprasad@optculture.com').discount_limit = 15;
+  USER = { ok: true, email: 'nihaar@optculture.com', name: 'Nihaar Akula', role: 'Rep' };
+  await p.reload({ waitUntil: 'domcontentloaded' }); await p.waitForSelector('#view-dash:not(.hidden)'); await p.waitForTimeout(600);
+  check('Rep: no Approvals, Teams or Admin menu', !(await p.isVisible('nav a[data-view="appr"]')) && !(await p.isVisible('nav a[data-view="teams"]')));
+  await p.click('#navNew'); await p.waitForTimeout(300);
+  await p.fill('[data-f="client.legalName"]', 'Rep Test LLC'); await p.fill('[data-f="client.website"]', 'dummy.com'); await p.selectOption('#country', 'Egypt'); await p.waitForTimeout(600);
+  await p.click('#btnNext');
+  await p.fill('[data-f="commercial.stores"]', '10'); await p.check('input[data-arr="commercial.packages"][value="Loyalty"]'); await p.waitForTimeout(700);
+  const sp = async (v) => { await p.fill('input[data-map="commercial.specialPrices"][data-key="Loyalty"]', v); await p.waitForTimeout(900); return p.textContent('[data-sp-badge="Loyalty"]'); };
+  check('Rep 10% off standard 75 (67.5) → within own limit', (await sp('67.5')).includes('Within your limit'));
+  check('Rep 12% off (66) → reporting manager Varaprasad', (await sp('66')).includes('Varaprasad SN (manager)') && (await p.textContent('#side')).includes('Reporting manager approval required'));
+  await (await p.$('#view-deal .step[data-step="2"]')).screenshot({ path: path.join(out, 'rep-manager-approval.png') });
+  check('Rep 15% off (63.75) → still the manager (limits from the standard price, not stacked)', (await sp('63.75')).includes('Varaprasad SN (manager)'));
+  check('Rep 16% off (63) → Amith', (await sp('63')).includes('Needs approval: Amith'));
+  await p.click('#btnNext'); await p.waitForTimeout(400);
+  check('Payment terms dropdown: Monthly / Quarterly / Half-yearly / Annually', JSON.stringify(await p.$$eval('[data-f="commercial.billingCycle"] option', (o) => o.map((x) => x.value))) === JSON.stringify(['Monthly', 'Quarterly', 'Half-yearly', 'Annually']));
   check('No page errors', errors.length === 0); if (errors.length) console.log(errors);
   await b.close();
 })();

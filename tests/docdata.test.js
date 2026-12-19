@@ -109,3 +109,17 @@ test('Journeys without a "Title:" get a numbered title (no stray colon)', () => 
   const d = C().buildDocData('PROPOSAL', global.M, deal, C().buildQuote(global.M, deal.commercial), ctx);
   eq(d.lists.Journeys, [{ title: 'Journey 1', text: 'test' }, { title: 'Win-back', text: 'lapsed shoppers' }]);
 });
+
+test('Payment terms: Monthly / Quarterly / Half-yearly / Annually with the amount per instalment', () => {
+  const c = global.__ctx;
+  eq(['Monthly', 'quarterly', 'Half-yearly', 'Annual', '', 'Annually'].map((v) => c.billingFrequency(v).label), ['Monthly', 'Quarterly', 'Half-yearly', 'Annually', 'Annually', 'Annually']);
+  const { sampleDeal } = require('./fixtures');
+  const d = JSON.parse(JSON.stringify(sampleDeal)); d.stage = 'CONTRACT'; d.docs = { ORDER_FORM: true }; d.commercial.orderPackage = d.commercial.packages[0]; d.commercial.billingCycle = 'Quarterly';
+  const q = c.evaluateDeal(global.M, d).quote;
+  const data = c.buildDocData('ORDER_FORM', global.M, d, q, { docNo: 'X', docDate: new Date('2026-12-19'), user: { name: 'R', email: 'r@optculture.com' }, related: {} });
+  eq(data.fields.BillingCycle, 'Quarterly');
+  const line = data.lists.SubscriptionLines[0];
+  eq([line.billing, / \/ year \(.* per quarter\)$/.test(line.amount)], ['Quarterly, in advance', true], line.amount);
+  d.commercial.billingCycle = 'Annually';
+  eq(/per /.test(c.buildDocData('ORDER_FORM', global.M, d, q, { docNo: 'X', docDate: new Date('2026-12-19'), user: { name: 'R', email: 'r@optculture.com' }, related: {} }).lists.SubscriptionLines[0].amount), false, 'annual: no instalment note');
+});

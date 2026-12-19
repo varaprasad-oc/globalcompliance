@@ -61,7 +61,7 @@ function generationEmails(deal, results, mode) {
 }
 
 /** Email to the approver: only what needs approval, item by item (structured), plus rep note and a link. */
-function approvalEmailBody(deal, ev, user, url) {
+function approvalEmailBody(deal, ev, user, url, route) {
   var c = deal.client || {}, cur = (deal.commercial || {}).currency || '';
   var what = deal.dealType === 'TOPUP' ? 'Top-up Order Form' : deal.stage === 'MSA' ? 'Master Services Agreement' : 'Order Form';
   var lines = (ev.approvalItems || []).map(function (it) {
@@ -72,13 +72,38 @@ function approvalEmailBody(deal, ev, user, url) {
   });
   return 'Approval requested by ' + user.name + ' (' + user.email + ')\n\n' +
     'Client: ' + c.legalName + ' (' + c.country + ')\nDeal: ' + deal.dealId + ' v' + deal.version + ' – ' + what + '\n\n' +
+    (route && route.level === 'MANAGER' ? 'Largest discount ' + (Math.round(route.maxDiscountPct * 1000) / 10) + '% from the standard price – within your approval limit of ' + (Math.round((route.approverLimitPct || 0) * 1000) / 10) + '%. As reporting manager you can approve it.\n\n' : '') +
     'NEEDS YOUR APPROVAL (' + lines.length + '):\n' + lines.join('\n') +
     (deal.approvalNote ? '\n\nRep note: ' + deal.approvalNote : '') +
     '\n\nEverything else in the documents is standard. Review and approve in the app (Approvals): ' + url + '\n\n— OptCulture Sales Docs';
 }
 
-/** Tables up to this many rows are kept on one page; longer ones repeat their header row on the next page. */
-var KEEP_TABLE_MAX_ROWS = 22;
+/**
+ * Page layout rules (decision 2026-12-19 – fewer blank gaps):
+ *  1. Only the first {{PAGEBREAK}} (after the cover) makes a new page; sections otherwise follow on.
+ *  2. A heading always stays with what follows it (keep-with-next; short tables carry their heading with them).
+ *  3. Short tables (up to KEEP_TABLE_MAX_ROWS rows ≈ a third of a page) never split – they move whole.
+ *  4. Longer tables may continue on the next page with the header row repeated; no row is split.
+ *  5. A paragraph or numbered point never splits across pages (keep lines together).
+ */
+var KEEP_TABLE_MAX_ROWS = 12;
+var MAX_PAGEBREAKS = 1;
+
+/** Docs API requests for rules 2 and 5 on top-level paragraphs (pure – tested in Node). */
+function paragraphPagingRequests(doc) {
+  var content = (doc.body || ((doc.tabs || [])[0] || {}).documentTab && doc.tabs[0].documentTab.body || {}).content || [];
+  var reqs = [];
+  content.forEach(function (el, i) {
+    var p = el.paragraph;
+    if (!p || el.endIndex - el.startIndex <= 1) return;   // skip empty paragraphs
+    var heading = /^(HEADING_|TITLE|SUBTITLE)/.test((p.paragraphStyle || {}).namedStyleType || '');
+    var next = content[i + 1];
+    var style = { keepLinesTogether: true }, fields = 'keepLinesTogether';
+    if (heading && next) { style.keepWithNext = true; fields += ',keepWithNext'; }
+    reqs.push({ updateParagraphStyle: { range: { startIndex: el.startIndex, endIndex: el.endIndex }, paragraphStyle: style, fields: fields } });
+  });
+  return reqs;
+}
 
 /**
  * Docs API requests that stop tables breaking across pages (pure – tested in Node).

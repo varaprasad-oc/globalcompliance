@@ -90,3 +90,9 @@ test('Users: required fields, manager dropdown, whole-team visibility, access re
   eq(c.userRowFromRequest(req, { role: 'Manager', manager_email: 'vp@optculture.com' }),
     { email: 'new@optculture.com', name: 'New', role: 'Manager', manager_email: 'vp@optculture.com', region: 'MEA', phone: '+1 555 0100 22', active: true, title: '' });
 });
+
+test('PDFs are shared with every manager up the reporting line', () => {
+  const users = [{ email: 'a@optculture.com', manager_email: '' }, { email: 'b@optculture.com', manager_email: 'a@optculture.com' }, { email: 'c@optculture.com', manager_email: 'b@optculture.com' }];
+  eq(global.__ctx.managersAbove(users, 'c@optculture.com'), ['b@optculture.com', 'a@optculture.com']);
+  eq(global.__ctx.managersAbove(users, 'a@optculture.com'), []);
+});

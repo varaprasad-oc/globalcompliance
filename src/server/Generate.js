@@ -18,7 +18,7 @@ function generateForDeal_(dealId, user) {
   var deal = migrateProposalDeal(JSON.parse(rec.input_json));
   var pm = withSnapshot(m, deal.pricingSnapshot);
   applyCountryDefaults(pm, deal);
-  var ev = evaluateDeal(pm, deal);
+  var ev = evaluateDeal(pm, deal, rec.created_by);
   var plan = planGeneration(deal, ev, rec.approval_status);
   if (!plan.ok) throw new Error(plan.reason);
 
@@ -28,7 +28,7 @@ function generateForDeal_(dealId, user) {
 
   var owner = rec.created_by;
   var ownerUser = (m.Users || []).filter(function (u) { return String(u.email).toLowerCase() === String(owner).toLowerCase(); })[0] || {};
-  var shareWith = [owner, ownerUser.manager_email].filter(Boolean);
+  var shareWith = [owner].concat(managersAbove(m.Users, owner)).filter(Boolean);  // owner + every manager up the line (whole-team view)
   var ownerProfile = { name: ownerUser.name || user.name, email: owner, phone: ownerUser.phone || '' };
 
   archivePreviousVersions_(dealId, deal.version, plan.docTypes);
@@ -58,14 +58,23 @@ function generateForDeal_(dealId, user) {
   deal.status = plan.status;
   deal.lastGeneratedAt = new Date().toISOString();
   var approval = rec.approval_status;
+  var route = ev.approval || { level: 'SUPERADMIN' };
   if (plan.mode === 'DRAFT' && approval !== 'Pending') {
     appendRecord_('Approvals', { approval_id: newId_('A'), deal_id: dealId, version: deal.version, requested_by: user.email, requested_at: new Date(),
-      reasons: ev.approvalReasons.join(' | '), decision: '', decided_by: '', decided_at: '', comment: '' });
+      reasons: ev.approvalReasons.join(' | '), decision: '', decided_by: '', decided_at: '', comment: '',
+      level: route.level, approver_email: route.approverEmail || '', max_discount: route.maxDiscountPct || 0 });
     approval = 'Pending';
-    notifyApprovers_(deal, ev, user);
+    if (String(route.approverEmail || '') !== String(user.email).toLowerCase()) notifyApprovers_(deal, ev, user, route);
+  }
+  if (route.level === 'SELF' && !selfApprovalLogged_(dealId, deal.version)) {
+    // within the owner's own discount limit: no approval needed, but the exception is logged (decision 2026-12-19)
+    appendRecord_('Approvals', { approval_id: newId_('A'), deal_id: dealId, version: deal.version, requested_by: user.email, requested_at: new Date(),
+      reasons: ev.approvalReasons.join(' | '), decision: 'Within own limit', decided_by: rec.created_by, decided_at: new Date(),
+      comment: 'Max discount ' + pctText_(route.maxDiscountPct) + ' within own limit ' + pctText_(route.ownerLimitPct), level: 'SELF',
+      approver_email: route.approverEmail || '', max_discount: route.maxDiscountPct || 0 });
   }
   var newRec = dealRecord(deal, ev, user.email, new Date().toISOString(), rec);
-  newRec.approval_status = ev.needsApproval ? approval : 'Not required';
+  newRec.approval_status = ev.needsApproval ? approval : (route.level === 'SELF' ? 'Within own limit' : 'Not required');
   writeRecord_('Deals', newRec, rec._row);
   audit_('DOCS_GENERATED', { mode: plan.mode, docs: results.map(function (r) { return r.docNo + (r.error ? ' ERROR' : ''); }) }, dealId);
 
@@ -112,16 +121,21 @@ function apiDealDocuments(dealId) {
   }).sort(function (a, b) { return b.version - a.version; }), user);
 }
 
-/** Email every Superadmin that a deal is waiting for approval. */
-function notifyApprovers_(deal, ev, user) {
-  var to = (getMaster_().Users || []).filter(function (u) { return u.role === CONFIG.ROLES.SUPERADMIN && isTrue(u.active); }).map(function (u) { return u.email; });
+/** Email the approver (reporting manager or Superadmin) that a deal is waiting for approval. */
+function notifyApprovers_(deal, ev, user, route) {
+  var to = route && route.level === 'MANAGER' && route.approverEmail ? [route.approverEmail] : superadminEmails_();
   if (!to.length) return;
   var url = '';
   try { url = ScriptApp.getService().getUrl(); } catch (e) { /* not deployed */ }
-  var body = approvalEmailBody(deal, ev, user, url);
+  var body = approvalEmailBody(deal, ev, user, url, route);
   try { MailApp.sendEmail({ to: to.join(','), subject: 'Approval needed – ' + ((deal.client || {}).shortName || (deal.client || {}).legalName), body: body, name: CONFIG.APP_NAME }); }
   catch (e) { console.warn('approval email failed: ' + e); }
 }
+
+function selfApprovalLogged_(dealId, version) {
+  return readRecords_('Approvals').some(function (a) { return a.deal_id === dealId && Number(a.version) === Number(version) && a.level === 'SELF'; });
+}
+function pctText_(f) { return (Math.round(Number(f || 0) * 1000) / 10) + '%'; }
 
 /** Language for one document: the deal's language if an active template exists for it, otherwise English. */
 function docLanguage_(deal, docType, master) {

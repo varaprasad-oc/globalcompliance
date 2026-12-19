@@ -19,6 +19,7 @@ function apiBootstrap() {
   var user = getCurrentUser();
   if (!user.ok) return { user: user };
   var m = getMaster_();
+  user.approvalLadder = approvalLadder(m.Users, user.email);
   return {
     user: user,
     lists: {

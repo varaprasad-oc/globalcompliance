@@ -114,7 +114,7 @@ function apiEvaluateDeal(deal) {
   var m = withSnapshot(getMaster_(), snap);
   applyCountryDefaults(m, deal);
   attachClientMsa_(deal);
-  return { deal: deal, evaluation: evaluateDeal(m, deal) };
+  return { deal: deal, evaluation: evaluateDeal(m, deal, stored && canAccessDeal(user, stored.created_by, getMaster_().Users) ? stored.created_by : user.email) };
 }
 
 /** Save (create or update) a draft. Returns the saved deal and its evaluation. */
@@ -132,7 +132,7 @@ function apiSaveDeal(deal) {
     if (!deal.dealId) { try { deal.dealId = nextDocNo_('DEAL', true); } catch (e) { deal.dealId = newId_('D'); } }  // short id D-yyyymm-0001 (falls back if Numbering has no DEAL row)
     deal.clientId = upsertClient_(deal, user.email) || deal.clientId || '';
     attachClientMsa_(deal);
-    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal);
+    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal, existing ? existing.created_by : user.email);
     var rec = dealRecord(deal, ev, user.email, new Date().toISOString(), existing);
     assertCellSizes(rec);
     writeRecord_('Deals', rec, existing ? existing._row : null);
@@ -160,7 +160,7 @@ function apiGetDeal(dealId) {
   var deal = attachClientMsa_(migrateProposalDeal(stored));
   deal.status = stored.stage && stored.stage !== 'PROPOSAL' ? rec.status : deal.status;  // old proposal deals open as Order Form drafts
   audit_('DEAL_VIEWED', {}, dealId);
-  return { deal: deal, evaluation: evaluateDeal(withSnapshot(getMaster_(), deal.pricingSnapshot), deal), summary: dealSummary(rec) };
+  return { deal: deal, evaluation: evaluateDeal(withSnapshot(getMaster_(), deal.pricingSnapshot), deal, rec.created_by), summary: dealSummary(rec) };
 }
 
 function apiCloneDeal(dealId) {
@@ -184,7 +184,7 @@ function apiConvertToContract(dealId) {
     var stored = JSON.parse(rec.input_json);
     if (!canConvertToContract(stored, rec.status)) throw new Error('Generate the proposal first (status must be "Proposal generated" or "Sent").');
     var deal = attachClientMsa_(convertToContract(stored, evaluateDeal(withSnapshot(m, stored.pricingSnapshot), stored).quote));
-    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal);
+    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal, rec.created_by);
     var newRec = dealRecord(deal, ev, user.email, new Date().toISOString(), rec);
     newRec.status = deal.status;
     writeRecord_('Deals', newRec, rec._row);
@@ -204,12 +204,35 @@ function apiDeleteDeals(dealIds, confirmText) {
   var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
   if (confirmText !== 'DELETE') throw new Error('Type DELETE to confirm.');
   if (!dealIds || !dealIds.length) throw new Error('Select at least one deal.');
+  return deleteDealsAndClients_(dealIds, [], user, 'DEALS_DELETED');
+}
+
+/** Superadmin clean-up of clients: the client records, all their deals, approvals and documents (decision 2026-12-19). */
+function apiDeleteClients(clientIds, confirmText) {
+  var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  if (confirmText !== 'DELETE') throw new Error('Type DELETE to confirm.');
+  if (!clientIds || !clientIds.length) throw new Error('Select at least one client.');
+  return deleteDealsAndClients_([], clientIds, user, 'CLIENTS_DELETED');
+}
+
+/** Superadmin: all clients with their deal count (for the clean-up list). */
+function apiListClientsForCleanup() {
+  requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  var counts = {};
+  readRecords_('Deals').forEach(function (r) { if (r.client_id) counts[r.client_id] = (counts[r.client_id] || 0) + 1; });
+  return readRecords_('Clients').map(function (c) {
+    return { clientId: c.client_id, legalName: c.legal_name, country: c.country, owner: c.owner_email, deals: counts[c.client_id] || 0, msaNo: c.msa_no || '',
+      createdAt: c.created_at instanceof Date ? c.created_at.toISOString() : String(c.created_at || '') };
+  });
+}
+
+function deleteDealsAndClients_(dealIds, clientIds, user, action) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     var records = {};
     ['Deals', 'Documents', 'Approvals', 'Clients'].forEach(function (t) { records[t] = readRecords_(t); });
-    var plan = planDealDeletion(dealIds, records);
+    var plan = planDealDeletion(dealIds, records, clientIds);
     var protectedIds = {};
     ['ROOT_FOLDER_ID', 'FOLDER_PROPOSALS', 'FOLDER_ORDER_FORMS', 'FOLDER_LEGAL', 'FOLDER_TEMPLATES', 'FOLDER_ARCHIVE'].forEach(function (k) { var v = getProp_(k); if (v) protectedIds[v] = true; });
     var folders = {}, trashed = 0, failed = [];
@@ -236,7 +259,7 @@ function apiDeleteDeals(dealIds, confirmText) {
         else sh.deleteRow(r);
       });
     });
-    audit_('DEALS_DELETED', { deals: plan.dealIds, clients: plan.clientIds, files: trashed, folders: foldersRemoved, failedFiles: failed, by: user.email }, plan.dealIds.join(','));
+    audit_(action, { deals: plan.dealIds, clients: plan.clientIds, files: trashed, folders: foldersRemoved, failedFiles: failed, by: user.email }, plan.dealIds.join(',').slice(0, 1000));
     return { deals: plan.dealIds.length, clients: plan.clientIds.length, files: trashed, folders: foldersRemoved, failedFiles: failed.length };
   } finally {
     lock.releaseLock();
@@ -257,7 +280,7 @@ function apiCreateTopUp(parentDealId) {
     var deal = makeTopUp(parent, evaluateDeal(withSnapshot(m, parent.pricingSnapshot), parent).quote);
     try { deal.dealId = nextDocNo_('DEAL', true); } catch (e) { deal.dealId = newId_('D'); }
     attachClientMsa_(deal);
-    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal);
+    var ev = evaluateDeal(withSnapshot(m, deal.pricingSnapshot), deal, user.email);
     var newRec = dealRecord(deal, ev, user.email, new Date().toISOString(), null);
     newRec.status = deal.status;
     writeRecord_('Deals', newRec, null);

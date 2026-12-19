@@ -3,17 +3,19 @@
  */
 
 function apiListApprovals() {
-  requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  var me = requireUser_([CONFIG.ROLES.SUPERADMIN, CONFIG.ROLES.MANAGER]);
   var users = getMaster_().Users;
+  var nameOf = function (e) { var u = (users || []).filter(function (x) { return String(x.email).toLowerCase() === String(e || '').toLowerCase(); })[0]; return u ? u.name : (e || 'Amith'); };
   var deals = {};
   readRecords_('Deals').forEach(function (r) { deals[r.deal_id] = r; });
-  return readRecords_('Approvals').filter(function (a) { return !a.decision; }).map(function (a) {
+  return readRecords_('Approvals').filter(function (a) { return !a.decision && canDecideApproval(me, a); }).map(function (a) {
     var rec = deals[a.deal_id];
-    if (!rec) return null;
+    if (!rec || !canAccessDeal(me, rec.created_by, users) && me.role !== CONFIG.ROLES.SUPERADMIN) return null;
     var d = JSON.parse(rec.input_json), q = rec.quote_json ? JSON.parse(rec.quote_json) : null;
     var owner = (users || []).filter(function (u) { return String(u.email).toLowerCase() === String(rec.created_by).toLowerCase(); })[0] || {};
     return {
-      approvalId: a.approval_id, dealId: a.deal_id, version: Number(a.version), requestedAt: a.requested_at instanceof Date ? a.requested_at.toISOString() : String(a.requested_at),
+      approvalId: a.approval_id, dealId: a.deal_id, level: a.level || 'SUPERADMIN', approverName: a.level === 'MANAGER' ? nameOf(a.approver_email) : 'Amith',
+      maxDiscountPct: Number(a.max_discount || 0), version: Number(a.version), requestedAt: a.requested_at instanceof Date ? a.requested_at.toISOString() : String(a.requested_at),
       requestedBy: owner.name || rec.created_by, reasons: String(a.reasons || '').split(' | '), note: d.approvalNote || '',
       items: approvalItemsFor_(d), what: d.dealType === 'TOPUP' ? 'Top-up Order Form (of ' + ((d.topupOf || {}).dealId || '') + ')' :
         (d.stage === 'MSA' ? 'Master Services Agreement (§7 exceptions)' : d.stage === 'CONTRACT' ? 'Order Form' : 'Order Form'),
@@ -34,7 +36,7 @@ function approvalItemsFor_(deal) {
 
 /** Approve or reject. Approve → final documents are generated automatically. */
 function apiDecideApproval(approvalId, decision, comment) {
-  var user = requireUser_([CONFIG.ROLES.SUPERADMIN]);
+  var user = requireUser_([CONFIG.ROLES.SUPERADMIN, CONFIG.ROLES.MANAGER]);
   if (['Approved', 'Rejected'].indexOf(decision) === -1) throw new Error('Decision must be Approved or Rejected');
   if (decision === 'Rejected' && !String(comment || '').trim()) throw new Error('Please add a comment explaining the rejection.');
   var lock = LockService.getScriptLock();
@@ -43,6 +45,7 @@ function apiDecideApproval(approvalId, decision, comment) {
   try {
     a = readRecords_('Approvals').filter(function (x) { return x.approval_id === approvalId; })[0];
     if (!a || a.decision) throw new Error('Approval not found or already decided.');
+    if (!canDecideApproval(user, a)) throw new Error('This approval is not yours to decide.');
     a.decision = decision; a.decided_by = user.email; a.decided_at = new Date(); a.comment = comment || '';
     writeRecord_('Approvals', a, a._row);
     rec = findDeal_(a.deal_id);
@@ -53,7 +56,7 @@ function apiDecideApproval(approvalId, decision, comment) {
     rec.input_json = JSON.stringify(deal);
     rec.updated_at = new Date().toISOString();
     writeRecord_('Deals', rec, rec._row);
-    audit_('APPROVAL_' + decision.toUpperCase(), { approvalId: approvalId, comment: comment || '' }, a.deal_id);
+    audit_('APPROVAL_' + decision.toUpperCase(), { approvalId: approvalId, comment: comment || '', level: a.level || 'SUPERADMIN', by: user.email }, a.deal_id);
   } finally {
     lock.releaseLock();
   }
@@ -76,6 +79,15 @@ function apiDecideApproval(approvalId, decision, comment) {
   return { decision: decision, generation: gen };
 }
 
+/** "Approve now" on the deal itself (Amith's own deals, or the approver opening the deal): decides its pending approval. */
+function apiDecideDealApproval(dealId, decision, comment) {
+  var user = requireUser_([CONFIG.ROLES.SUPERADMIN, CONFIG.ROLES.MANAGER]);
+  var a = readRecords_('Approvals').filter(function (x) { return x.deal_id === dealId && !x.decision; }).pop();
+  if (!a) throw new Error('Nothing is waiting for approval on this deal. Generate it first.');
+  if (!canDecideApproval(user, a)) throw new Error('This approval is not yours to decide.');
+  return apiDecideApproval(a.approval_id, decision, comment);
+}
+
 function apiSetDealStatus(dealId, status) {
   var user = requireUser_();
   var rec = findDeal_(dealId);
@@ -96,7 +108,14 @@ function apiSetDealStatus(dealId, status) {
 function apiDashboard(opts) {
   var user = requireUser_();  // everyone: rep = own, manager = team, superadmin = all
   var users = getMaster_().Users;
-  var rows = readRecords_('Deals').filter(function (r) { return canAccessDeal(user, r.created_by, users); }).map(dealSummary);
+  var pend = {};
+  readRecords_('Approvals').forEach(function (a) { if (!a.decision) pend[a.deal_id] = a; });
+  var nameOf = function (e) { var u = (users || []).filter(function (x) { return String(x.email).toLowerCase() === String(e || '').toLowerCase(); })[0]; return u ? u.name : ''; };
+  var rows = readRecords_('Deals').filter(function (r) { return canAccessDeal(user, r.created_by, users); }).map(function (r) {
+    var sm = dealSummary(r), a = pend[r.deal_id];
+    if (a && sm.approvalStatus === 'Pending') { sm.approvalLevel = a.level || 'SUPERADMIN'; sm.approverName = a.level === 'MANAGER' ? nameOf(a.approver_email) : 'Amith'; }
+    return sm;
+  });
   return { stats: dashboardStats(rows, users, new Date(), { periodDays: (opts || {}).periodDays || 0, staleDays: staleDaysSetting_(),
     partners: user.role === CONFIG.ROLES.SUPERADMIN ? getMaster_().Partners || [] : null }), deals: rows };
 }
@@ -110,7 +129,7 @@ function apiResyncSharing() {
     var rec = deals[d.deal_id];
     if (!rec || d.status === 'Superseded') return;
     var owner = (users || []).filter(function (u) { return String(u.email).toLowerCase() === String(rec.created_by).toLowerCase(); })[0] || {};
-    shareFiles_([d.pdf_file_id].filter(String), [rec.created_by, owner.manager_email].filter(Boolean));  // PDFs only
+    shareFiles_([d.pdf_file_id].filter(String), [rec.created_by].concat(managersAbove(users, rec.created_by)).filter(Boolean));  // PDFs only, owner + managers up the line
     n++;
   });
   audit_('SHARING_RESYNC', { documents: n });
