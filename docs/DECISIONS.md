@@ -241,3 +241,8 @@ Proposal · Quotation & Order Form · Terms of Service · PDPL (DPA)
 - Staged switch: tools/public.json `frame` (false = old 302 redirect). Turned on only after the Apps Script deployment with ALLOWALL is live. Client acceptance links (/accept/…) unchanged.
 - PDF and Drive links still open on Google in a new tab.
 - **Email sender**: Apps Script sends mail as the account that deployed the web app, so it can't change per login. Decision: **Amith creates both deployments** (team + public, Execute as Me), so every app email comes from amith@optculture.com. Needs: Amith Editor on the Apps Script project, Content manager on the Shared Drive, editor on the Master Sheet's protected tabs, Vertex AI User on the GCP project (AI drafting). New URLs go into Script properties (TEAM_EXEC_URL, PUBLIC_EXEC_URL) and tools/public.json. Varaprasad's old deployments stay for 14 days (access-request links), then archived.
+
+## 2026-12-30 – Versions for re-made drafts (Varaprasad: "why did the new version still show v1?")
+- Generating again while approval is pending (or after a rejection) creates a **new version** (v2, v3 …); the earlier drafts are marked Superseded and archived. The document number stays the same.
+- Final PDFs made after approval keep the approved drafts' version (those drafts become Superseded), so the approver and the client see the same version.
+- Open approval requests move to the new version when prices/terms are unchanged; otherwise they are closed as "Superseded" and a fresh request goes to the approver, so no one can approve outdated prices.

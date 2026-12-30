@@ -29,6 +29,25 @@ function planGeneration(deal, evaluation, approvalStatus) {
   };
 }
 
+/**
+ * Version for this generation (decision 2026-12-30). Drafts made again while approval is pending (or after a rejection)
+ * get a new version, so every set of documents has its own number. Final documents made after approval keep the
+ * approved drafts' version (the drafts are then superseded). docs = Documents rows of this deal.
+ */
+function generationVersion(mode, version, docs) {
+  var v = Number(version || 1);
+  var used = (docs || []).some(function (d) { return Number(d.version) === v && d.status !== 'Superseded'; });
+  return mode === 'DRAFT' && used ? v + 1 : v;
+}
+
+/** Documents rows to supersede before generating version v: every older version, and drafts of v itself. */
+function docsToSupersede(docs, v, docTypes) {
+  return (docs || []).filter(function (d) {
+    if (d.status === 'Superseded' || (docTypes && docTypes.indexOf(d.doc_type) === -1)) return false;
+    return Number(d.version) < Number(v) || (Number(d.version) === Number(v) && d.status === 'Draft');
+  });
+}
+
 /** Keep document numbers stable across versions: reuse the deal's existing numbers, only allocate missing ones. */
 function docNumbersNeeded(deal, docTypes) {
   var have = deal.docNos || {};

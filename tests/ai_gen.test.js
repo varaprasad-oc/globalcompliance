@@ -82,3 +82,16 @@ test('Approver email lists only what needs approval, item by item (prices at Ord
   eq([/NEEDS YOUR APPROVAL \(1\)/.test(b2), /Master Services Agreement/.test(b2), /MSA special terms:\n {4}"Clause 3: cure period 45 days\."/.test(b2)], [true, true, true]);
   eq(ev.approvalItems.map((x) => x.area), ['MSA special terms']);
 });
+
+test('Versions: drafts made again while waiting for approval get a new version; finals after approval keep it', () => {
+  const g = C().generationVersion, s = C().docsToSupersede;
+  eq(g('DRAFT', 1, []), 1, 'first drafts are v1');
+  const v1draft = [{ doc_type: 'ORDER_FORM', version: 1, status: 'Draft' }];
+  eq(g('DRAFT', 1, v1draft), 2, 'drafts generated again → v2');
+  eq(g('FINAL', 1, v1draft), 1, 'final after approval keeps the approved version');
+  eq(g('DRAFT', 2, v1draft.concat([{ doc_type: 'ORDER_FORM', version: 1, status: 'Superseded' }])), 2, 'older versions do not count');
+  eq(g('DRAFT', 3, [{ doc_type: 'ORDER_FORM', version: 3, status: 'Superseded' }]), 3, 'superseded rows do not count');
+  const docs = [{ doc_type: 'ORDER_FORM', version: 1, status: 'Draft' }, { doc_type: 'ORDER_FORM', version: 2, status: 'Draft' },
+    { doc_type: 'ORDER_FORM', version: 2, status: 'Final' }, { doc_type: 'MSA', version: 1, status: 'Final' }, { doc_type: 'ORDER_FORM', version: 0, status: 'Superseded' }];
+  eq(s(docs, 2, ['ORDER_FORM']).map((d) => d.version + d.status), ['1Draft', '2Draft'], 'older versions + drafts of this version; other doc types and finals kept');
+});

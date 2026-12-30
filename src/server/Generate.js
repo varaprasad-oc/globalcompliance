@@ -31,7 +31,9 @@ function generateForDeal_(dealId, user) {
   var shareWith = [owner].concat(managersAbove(m.Users, owner)).filter(Boolean);  // owner + every manager up the line (whole-team view)
   var ownerProfile = { name: ownerUser.name || user.name, email: owner, phone: ownerUser.phone || '' };
 
-  archivePreviousVersions_(dealId, deal.version, plan.docTypes);
+  var dealDocs = readRecords_('Documents').filter(function (d) { return d.deal_id === dealId; });
+  deal.version = generationVersion(plan.mode, deal.version, dealDocs);  // re-made drafts get a new version
+  archivePreviousVersions_(dealDocs, deal.version, plan.docTypes);
   plan.docTypes.forEach(function (t) { revokeOpenAcceptances_(dealId, t); });  // links to an older version stop working
 
   var results = [];
@@ -59,6 +61,13 @@ function generateForDeal_(dealId, user) {
   deal.lastGeneratedAt = new Date().toISOString();
   var approval = rec.approval_status;
   var route = ev.approval || { level: 'SUPERADMIN' };
+  // Open approval requests of this deal: carried to the new version if the prices are unchanged, otherwise closed
+  // as Superseded so nobody approves outdated prices (a new request follows below when still needed).
+  readRecords_('Approvals').filter(function (a) { return a.deal_id === dealId && !a.decision; }).forEach(function (a) {
+    if (plan.mode === 'DRAFT' && approval === 'Pending') { a.version = deal.version; }
+    else { a.decision = 'Superseded'; a.decided_at = new Date(); a.comment = 'Replaced by version ' + deal.version + (plan.mode === 'FINAL' ? ' (no approval needed)' : ' (prices or terms changed)'); }
+    writeRecord_('Approvals', a, a._row);
+  });
   if (plan.mode === 'DRAFT' && approval !== 'Pending') {
     appendRecord_('Approvals', { approval_id: newId_('A'), deal_id: dealId, version: deal.version, requested_by: user.email, requested_at: new Date(),
       reasons: ev.approvalReasons.join(' | '), decision: '', decided_by: '', decided_at: '', comment: '',
@@ -89,15 +98,12 @@ function generateForDeal_(dealId, user) {
   return { mode: plan.mode, message: plan.reason, results: withoutDocLinks_(results, user), deal: deal, summary: dealSummary(newRec) };
 }
 
-/** Move files of earlier versions of this deal to _Archive and mark them Superseded. */
-function archivePreviousVersions_(dealId, currentVersion, docTypes) {
+/** Move files of earlier versions (and earlier drafts of this version) to _Archive and mark them Superseded. */
+function archivePreviousVersions_(dealDocs, currentVersion, docTypes) {
   var archiveId = getProp_('FOLDER_ARCHIVE');
-  if (!archiveId) return;
-  var archive = DriveApp.getFolderById(archiveId);
-  readRecords_('Documents').forEach(function (d) {
-    if (d.deal_id !== dealId || Number(d.version) >= Number(currentVersion) || d.status === 'Superseded') return;
-    if (docTypes && docTypes.indexOf(d.doc_type) === -1) return;  // e.g. keep the proposal when contract v2 is generated
-    [d.doc_file_id, d.pdf_file_id].filter(String).forEach(function (id) { try { DriveApp.getFileById(id).moveTo(archive); } catch (e) { console.warn(e); } });
+  var archive = archiveId ? DriveApp.getFolderById(archiveId) : null;
+  docsToSupersede(dealDocs, currentVersion, docTypes).forEach(function (d) {
+    if (archive) [d.doc_file_id, d.pdf_file_id].filter(String).forEach(function (id) { try { DriveApp.getFileById(id).moveTo(archive); } catch (e) { console.warn(e); } });
     d.status = 'Superseded';
     writeRecord_('Documents', d, d._row);
   });
